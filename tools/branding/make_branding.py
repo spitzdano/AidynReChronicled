@@ -1028,6 +1028,39 @@ for _name, _buttons in ICON_BUTTONS.items():
     IMAGES.append((_name + "_k", _wk, _h, keyed(_name, _d)))
 
 
+# The PlayStation and Nintendo 64 button icons (art/buttons/playstation and art/buttons/nintendo64: Codex, 2026-12-01, from the
+# Xbox ones), pp_<name> and pn_<name>, 12 x 12 texels. While a pad of that kind is in use (aidyn::input::icon_style) the game
+# draws a keyboard twin's slots (and the icons in its own text) with these instead of the keys (src/game/patches.cpp,
+# draw_button_cap, pad_icons). A name both sets share and drew the same ("DPad") is made once, the first set's.
+PAD_ICON_SETS = [
+    ("pp", "playstation", ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create", "Options", "DPad", "LS", "RS", "L3", "R3"]),
+    ("pn", "nintendo64", ["A", "B", "CUp", "CDown", "CLeft", "CRight", "Z", "L", "R", "Start", "DPad", "Stick"]),
+]
+
+
+def pad_icon_piece(path):
+    """A button icon's painting, scaled to the picture (premultiplied)."""
+    def draw(w, h):
+        import tempfile
+        from pngio import read_png
+        with tempfile.TemporaryDirectory() as t:
+            small = Path(t) / "i.png"
+            subprocess.run(["magick", str(path), "-filter", "Lanczos", "-resize", f"{w * SS}x{h * SS}!", "-background", "none",
+                            f"PNG32:{small}"], check=True)
+            pw, ph, rgba = read_png(small)
+        a = np.frombuffer(bytes(rgba), np.uint8).reshape(ph, pw, 4).astype(np.float32) / 255
+        a[..., :3] *= a[..., 3:]
+        return a.copy()
+    return draw
+
+
+for _prefix, _folder, _names in PAD_ICON_SETS:
+    for _n in _names:
+        _f = PROJECT / "art/buttons" / _folder / f"{_n}.png"
+        if _f.exists():
+            IMAGES.append((f"{_prefix}_{_n}", 12, 12, pad_icon_piece(_f)))
+
+
 BESTIARY_TILES = {}  # name -> (w, h, big-endian RGBA16 bytes): the drawings' tiles, written to bestiary.bin
 
 

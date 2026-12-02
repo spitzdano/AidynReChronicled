@@ -345,6 +345,22 @@ page) keeps its own hints.
 These are the game's own controls (from its 2001 instruction booklet) on the port's buttons; the manual has them per
 screen.
 
+**PlayStation and Nintendo 64 pads.** The table above is the Xbox layout. A PS3, PS4 or PS5 pad (found by SDL's controller
+type) works the same, button for button (Cross is A, Circle B, Square X, Triangle Y, Share the View button, Options Menu, L1 and R1, L2
+and R2), and shows PlayStation icons; the Nintendo Switch Online N64 pad (USB `057e:2019`, found by that id, the same over
+Bluetooth) is read as an N64 pad: SDL hands its buttons over under Xbox names that don't match what is printed on it (C-left is "x", C-up
+"y", C-right "back", C-down the right trigger, Z the left trigger, Home "guide", Capture "misc1": `tools/dev/padprobe.sh` shows what SDL
+makes of any pad), so each button is the N64 button of its name (`is_n64_pad` in `src/main/input.cpp`). It has no right stick: the camera
+is R held with the stick (the game's own), Capture recentres it, Home turns fast-forward on and off, and in the pause menu, shops and
+trainers C-left and C-right turn the pages (and switch Buy and Sell) and Z is the next party member (one button, so the party is
+cycled). Its prompts show Nintendo 64 icons. The icons are `art/buttons/playstation` and `art/buttons/nintendo64` (Codex, from the
+Xbox ones), made into pictures by `tools/branding/make_branding.py` (`pp_<name>`, `pn_<name>`); while such a pad is in use
+(`aidyn::input::icon_style`) the game draws each keyboard twin's slot, and each icon in its own text, with them
+(`pad_icons` in `src/game/patches.cpp`, through `draw_button_cap`), and the menus' plain-text hints name the pad's buttons
+(`pad_name`). Under Steam Input, Steam's virtual pad is an Xbox pad to SDL, so turn Steam Input off for the game (Properties,
+Controller) for the real pad to be seen: that also lets a pad work at all when Steam's desktop layout would hold it. Home and
+Capture have no icons yet: their prompts are named caps.
+
 **Handheld (Bazzite, ROG Xbox Ally X).** `tools/ally/` builds a copy that runs on other Linux systems (in a container,
 glibc 2.38, its own SDL2), Steam art, and the installer that adds the game to Steam (the release README has the
 steps, and how to add it by hand).
@@ -431,6 +447,7 @@ these defaults on the first run:
 | `walk_speed` | 1 (original) to 2: in the field Alaron's walk and run cycles play this many times faster, and as the game moves him by them, his pace with them; nothing else is sped up (`1.5`) |
 | `controls_card` | the card of button prompts at the left edge while walking (top) and in combat (bottom); View shows and hides it and this remembers which (`true`) |
 | `button_prompts` | the port's other button prompts: the menus' hints (Equip, Use, Lists, Take, Put back, Buy, Train, the combat menus' Choose / Release to use), LB and RB at the pause pages' arrows and the party switch beside the portraits (`false`: none; the controls card has its own switch) |
+| `button_icons` | the buttons the prompts show: `"auto"` (the pad in use: PlayStation icons for a PS3, PS4 or PS5 pad, Nintendo 64 icons for the Switch Online N64 pad, else Xbox), or `"xbox"`, `"playstation"`, `"nintendo64"` for that set whatever the pad; a keyboard or mouse in use always shows keys |
 | `tabbed_lists` | the pause menu's Inventory, Spells and Character pages drawn by the port: tabs, sorting, headings, the Details switch, and the Character page (the attributes and the skills together; Up from the first skill moves onto the attributes, A trains one with the experience you have) (the ReChronicled page's Tabbed lists; on by default; `false`: the game's own lists and Stats page, X still switches Details) |
 | `inventory_sort` | the order of those lists (Y): 0 the game's, 1 by type or school (default), 2 by name |
 | `details` | Details on (X): a card for the highlighted entry beside the list; off in a new game, remembered |

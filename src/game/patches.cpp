@@ -35,6 +35,7 @@ gpr aidyn_prompts(uint8_t* rdram, gpr g);    // "Button prompts", below
 void portrait_states_frame(uint8_t* rdram, recomp_context* ctx);  // "Portrait states", below
 void portrait_states_widget(uint8_t* rdram, gpr widget);
 std::string help_keys_text();               // "Keys on the prompts", below
+std::string pad_name(const char* xbox_name);  // "Keys on the prompts", below
 gpr draw_key_slots(uint8_t* rdram, gpr g, size_t index, float x, float y, float sx, float sy);  // "Keys on the prompts", below
 gpr draw_button_cap(uint8_t* rdram, gpr g, const char* button, float x, float y, float sx, float sy, float w, float h, bool cover, bool text_state = false);
 gpr draw_dialogue_hint(uint8_t* rdram, recomp_context* ctx, gpr g);  // "Conversation hint", below
@@ -81,6 +82,7 @@ recomp_context* frame_ctx = nullptr;  // this frame's context, for the key caps 
 
 bool handler_big_seen = false, prompts_early = false, popup_rendering = false;
 const char* key_slot_only = nullptr;  // a keyed picture's right-stick slot (RSH) draws just this key (RSL / RSR) while set: the page arrow's two ends
+bool party_z_next = false;  // the pause page's party switch on the N64 pad: its Z is the next party member there (src/main/input.cpp), so the picture that stands for C-right (CR) shows Z
 int popup_frame = 0;  // frames drawn (the pop-ups' chosen row is the one whose colour moves)  // WidgetHandler::Render: the pause menu's widget has been drawn / the overlays were drawn before a popup
 
 extern "C" void Graphics__EndList(uint8_t* rdram, recomp_context* ctx) {
@@ -1990,7 +1992,7 @@ namespace {
     // The picture to show: a prompt's keyboard twin (its button icons left as blank slots, which draw_rgba16 fills with
     // key caps, "Keys on the prompts") while the keyboard or mouse was used last, else the picture itself.
     int title_image(const char* name) {
-        if (aidyn::input::keyboard_last()) {
+        if (aidyn::input::icon_style() != aidyn::input::IconStyle::Xbox) {
             const int twin = find_image(std::string(name) + "_k");
             if (twin >= 0) return twin;
         }
@@ -4214,7 +4216,7 @@ gpr aidyn_prompts(uint8_t* rdram, gpr g) {
             g = draw_hint_row(rdram, g, inventory_page, &a, 1, 8.0f, 204.0f, false, a >= 0);
             // (the game's own words for the other lists, Spells and Character, start where the pad's prompt ends: the keyboard's two
             // caps are wider, so the row starts that much earlier, in the room the page arrow leaves)
-            g = draw_hint_row(rdram, g, inventory_page, &lists_hint, 1, aidyn::input::keyboard_last() ? 186.0f : 193.0f, 204.0f, false);
+            g = draw_hint_row(rdram, g, inventory_page, &lists_hint, 1, aidyn::input::icon_style() != aidyn::input::IconStyle::Xbox ? 186.0f : 193.0f, 204.0f, false);
         }
         // Details (X) on the inventory list: a switch, remembered (settings.json graphics.details; off in a new game). On, a
         // card for the highlighted item takes the paper doll's place (draw_details_card). Not after a battle (the Train
@@ -4287,8 +4289,12 @@ gpr aidyn_prompts(uint8_t* rdram, gpr g) {
             const int prev = branding_index("party_prev"), next = branding_index("party_next");
             const TitleSeen& o = inventory_page;
             if (prev >= 0 && next >= 0) {
-                g = draw_rgba16(rdram, g, prev, o.x + 8.0f * o.sx, o.y + 40.0f * o.sy, o.sx, o.sy);
+                // The N64 pad has one party button in the pause menu (Z: the next member, src/main/input.cpp): its picture only, with Z on it.
+                const bool one = aidyn::input::icon_style() == aidyn::input::IconStyle::Nintendo64;
+                if (!one) g = draw_rgba16(rdram, g, prev, o.x + 8.0f * o.sx, o.y + 40.0f * o.sy, o.sx, o.sy);
+                party_z_next = one;
                 g = draw_rgba16(rdram, g, next, o.x + 153.0f * o.sx, o.y + 40.0f * o.sy, o.sx, o.sy);
+                party_z_next = false;
             }
         }
     }
@@ -9617,8 +9623,8 @@ namespace {
         const float hint_y = top - 2.0f + kCtlRowStep * kCtlVisible + 3.0f;
         // The keys that do it while the keyboard or mouse is in use (the pad's buttons otherwise).
         const bool kb = aidyn::input::keyboard_last();
-        const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", y_key = kb ? keys_of(aidyn::controls::kY, false) : "Y",
-                          b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
+        const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), y_key = kb ? keys_of(aidyn::controls::kY, false) : pad_name("Y"),
+                          b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
         const std::string hint = ctl.listening ? "Press a key, a mouse button or the wheel (Esc: cancel)"
                                  : ctl.note_frames > 0 && !ctl.note.empty() ? ctl.note
                                  : rows[ctl.row].kind == CtlRow::kBinding ? a_key + ": bind   " + y_key + ": clear   " + b_key + ": back"
@@ -9988,8 +9994,8 @@ gpr title_updates_page(uint8_t* rdram, recomp_context* ctx, gpr g) {
         }
     }
     const bool kb = aidyn::input::keyboard_last();
-    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
-    const std::string hint = a_key + ": choose   " + (max_scroll > 0 ? std::string(kb ? keys_of(aidyn::controls::kLB, false) + " / " + keys_of(aidyn::controls::kRB, false) : "LB / RB") + ": scroll   " : "") +
+    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
+    const std::string hint = a_key + ": choose   " + (max_scroll > 0 ? std::string(kb ? keys_of(aidyn::controls::kLB, false) + " / " + keys_of(aidyn::controls::kRB, false) : pad_name("LB") + " / " + pad_name("RB")) + ": scroll   " : "") +
                              b_key + ": back";
     g = ctl_text(rdram, ctx, g, hint, centre, 190.0f, 0.55f, ink, tu.fade, false, true);
     return g;
@@ -10829,7 +10835,7 @@ gpr character_strip(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen&
     const std::string next = text_widget_string(rdram, MEM_W(0x9C, stat_menu));
     const std::string total = text_widget_string(rdram, MEM_W(0x98, stat_menu));
     const bool kb = aidyn::input::keyboard_last();
-    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
+    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
     std::string line = next.empty() ? std::string() : "Next level " + next + (total.empty() ? "" : "   Total " + total);
     if (line.size() > 27 && !next.empty()) line = "Next level " + next;  // (the Details chip is right of it: a long total doesn't fit beside it)
     uint32_t colour = ink;
@@ -11594,7 +11600,7 @@ gpr title_display_page(uint8_t* rdram, recomp_context* ctx, gpr g) {
     g = ctl_state(rdram, ctx, g);
     g = ctl_text(rdram, ctx, g, "Display", 160.0f, kPanelTitleY, 0.9f, 0xE8C060, td.fade, false, true);
     const bool kb = aidyn::input::keyboard_last();
-    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
+    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
     g = ctl_text(rdram, ctx, g, a_key + " / left / right: change   " + b_key + ": back", 160.0f, kTop + kStep * shown + 3.0f, 0.55f,
                  0xF2E6C8, td.fade, false, true);
     return g;
@@ -11931,7 +11937,7 @@ gpr achievements_page(uint8_t* rdram, recomp_context* ctx, gpr g, uint32_t b, ui
     g = ach_describe(rdram, ctx, g, rows, ach.unlocked, ach_row, centre, top - 2.0f + kCtlRowStep * kVisible + 2.0f, right - left,
                      0x442A22, rc.fade);
     const bool kb = aidyn::input::keyboard_last();
-    const std::string back = kb ? keys_of(aidyn::controls::kB, false) : "B";
+    const std::string back = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
     g = ctl_text(rdram, ctx, g, "Up / down: scroll   " + back + ": back", centre, top - 2.0f + kCtlRowStep * (kVisible + 2) + 3.0f,
                  kCtlScale, kMenuInk, rc.fade, false, true);
     return g;
@@ -12061,7 +12067,7 @@ gpr title_ach_page(uint8_t* rdram, recomp_context* ctx, gpr g) {
                          kRight - kLeft, 0xC8BFA8, fade);
     }
     const bool kb = aidyn::input::keyboard_last();
-    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
+    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
     g = ctl_text(rdram, ctx, g, ta.level == 0 ? a_key + ": open   " + b_key + ": back" : "Up / down: scroll   " + b_key + ": back",
                  centre, 167.0f, 0.55f, 0xC8BFA8, fade, false, true);  // above the closing bar's rail
     return g;
@@ -12822,7 +12828,7 @@ gpr fair_panel(uint8_t* rdram, recomp_context* ctx, gpr g) {
                            : std::string("Off: the achievement ") + kFairAch[fp.row] + " can't be earned in this game.";
     g = ctl_text(rdram, ctx, g, warn, centre, dy + 21.0f, 0.5f, fair_pick(fp.row) != help ? 0x8C8470 : 0xE8A050, fade, false, true);
     const bool kb = aidyn::input::keyboard_last();
-    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : "A", b_key = kb ? keys_of(aidyn::controls::kB, false) : "B";
+    const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
     g = ctl_text(rdram, ctx, g, a_key + ": begin   left / right: change   " + b_key + ": back", centre, 167.0f, 0.55f, 0xC8BFA8,
                  fade, false, true);
     return g;
@@ -13063,6 +13069,62 @@ namespace {
     }
 }
 
+// ---- The buttons of a PlayStation or Nintendo 64 pad (#82) ----
+// While such a pad is in use the prompts take the keyboard twins (title_image) and draw these pictures in each slot instead of key
+// caps (make_branding.py: pp_<name> PlayStation, pn_<name> Nintendo 64, 12 x 12 texels from art/buttons/playstation and
+// art/buttons/nintendo64), and the icons in the game's own text the same (glyph_as_key). A slot's button is named as the Xbox pad's
+// button the port maps to the N64 button (A B CD=X CU=Y CL=View CR=RT START=Menu Z=LT L=LB R=RB, LS, RS, L3, R3).
+namespace {
+    // The pictures for a slot's button: 0 when there is none (a cap with a name, as keys have), else 1, or 2 side by side.
+    int pad_icons(aidyn::input::IconStyle style, const std::string& button, const char** out) {
+        using Icons = std::array<const char*, 2>;
+        static const std::unordered_map<std::string, Icons> kPlayStation = {
+            { "A", { "pp_Cross" } }, { "B", { "pp_Circle" } }, { "CD", { "pp_Square" } }, { "CU", { "pp_Triangle" } },
+            { "CL", { "pp_Create" } }, { "CR", { "pp_R2" } }, { "START", { "pp_Options" } }, { "Z", { "pp_L2" } },
+            { "L", { "pp_L1" } }, { "R", { "pp_R1" } }, { "L3", { "pp_L3" } }, { "R3", { "pp_R3" } },
+            { "LS", { "pp_LS" } }, { "RS", { "pp_RS" } }, { "RSL", { "pp_RS" } }, { "RSR", { "pp_RS" } },
+            { "DPAD", { "pp_DPad" } }, { "DPADLR", { "pp_DPad" } }, { "DPADUD", { "pp_DPad" } },
+        };
+        static const std::unordered_map<std::string, Icons> kNintendo64 = {
+            { "A", { "pn_A" } }, { "B", { "pn_B" } }, { "CD", { "pn_CDown" } }, { "CU", { "pn_CUp" } },
+            { "CL", { "pn_CLeft" } }, { "CR", { "pn_CRight" } }, { "START", { "pn_Start" } }, { "Z", { "pn_Z" } },
+            { "L", { "pn_L" } }, { "R", { "pn_R" } }, { "LS", { "pn_Stick" } },
+            { "RS", { "pn_R", "pn_Stick" } },  // the camera: R held, and the stick
+            { "RSL", { "pn_CLeft" } }, { "RSR", { "pn_CRight" } },  // the pages: C-left and C-right
+            { "DPAD", { "pn_DPad" } }, { "DPADLR", { "pn_DPad" } }, { "DPADUD", { "pn_DPad" } },
+            // (L3 and R3, Home and Capture there, have no picture: caps with their names)
+        };
+        const bool n64 = style == aidyn::input::IconStyle::Nintendo64;
+        if (n64 && party_z_next && button == "CR") {
+            out[0] = "pn_Z";
+            return 1;
+        }
+        const auto& table = n64 ? kNintendo64 : kPlayStation;
+        const auto it = table.find(button);
+        if (it == table.end()) return 0;
+        out[0] = it->second[0];
+        out[1] = it->second[1];
+        return it->second[1] != nullptr ? 2 : 1;
+    }
+}
+
+// What the plain-text hints call a button ("A: choose"): the Xbox name, or the pad in use's.
+std::string pad_name(const char* xbox_name) {
+    const std::string n = xbox_name;
+    switch (aidyn::input::icon_style()) {
+    case aidyn::input::IconStyle::PlayStation:
+        for (const auto& m : { std::pair{ "A", "Cross" }, { "B", "Circle" }, { "X", "Square" }, { "Y", "Triangle" }, { "LB", "L1" }, { "RB", "R1" },
+                               { "LT", "L2" }, { "RT", "R2" } }) if (n == m.first) return m.second;
+        break;
+    case aidyn::input::IconStyle::Nintendo64:
+        for (const auto& m : { std::pair{ "X", "C-down" }, { "Y", "C-up" }, { "LB", "L" }, { "RB", "R" }, { "LT", "Z" }, { "RT", "C-right" } }) if (n == m.first) return m.second;
+        break;
+    default:
+        break;
+    }
+    return n;
+}
+
 // The ink width (texels) of a character's picture on a cap, a space's 0, -1 for one with no picture.
 static float key_glyph_ink(unsigned char c) {
     for (const auto& k : aidyn::branding::kKeyGlyphs) {
@@ -13087,10 +13149,12 @@ static float key_text_width(const std::string& text) {
 // A cap (or a mouse picture) for `button` in a slot w x h texels at (x, y) on screen (pixels, like draw_rgba16's), a texel
 // being sx x sy pixels; cover: no narrower than the round icon it must hide (a page's painted button).
 gpr draw_button_cap(uint8_t* rdram, gpr g, const char* button, float x, float y, float sx, float sy, float w, float h, bool cover, bool text_state) {
+    const aidyn::input::IconStyle style = aidyn::input::icon_style();
+    const bool pad_style = style == aidyn::input::IconStyle::PlayStation || style == aidyn::input::IconStyle::Nintendo64;
     // The D-pad prompts have two caps, one for each direction, side by side (a tester couldn't read "Left Right" or "AD"
     // squeezed onto one): DPADLR for Switch and Lists, DPADUD for Scroll and Choose. A slot is 26 texels: a cap each and
     // a texel between them.
-    if (std::strcmp(button, "DPADLR") == 0 || std::strcmp(button, "DPADUD") == 0) {
+    if (!pad_style && (std::strcmp(button, "DPADLR") == 0 || std::strcmp(button, "DPADUD") == 0)) {
         const bool lr = button[4] == 'L';
         const float half = (w - 1.0f) / 2.0f;
         g = draw_button_cap(rdram, g, lr ? "DPL" : "DPU", x, y, sx, sy, half, h, cover, false);
@@ -13114,8 +13178,27 @@ gpr draw_button_cap(uint8_t* rdram, gpr g, const char* button, float x, float y,
         const auto& img = aidyn::branding::kImages[i];
         g = draw_rgba16(rdram, g, (size_t)i, ux * hs, uy * vs, uw * hs / img.w, uh * vs / img.h);
     };
-    const SlotFace face = slot_face(button);
     const float slot_x = x / hs, slot_w = w * sx / hs, top = y / vs;
+    if (pad_style) {  // the pad's own buttons, centred in the slot: one, or two side by side
+        const char* names[2] = { nullptr, nullptr };
+        const int n = pad_icons(style, button, names);
+        if (n > 0) {
+            const float side = std::min(hu * (cover ? 1.15f : 1.0f), slot_w / (float)n);
+            // Centred, but the D-pad hints' wide slot (two caps for keys) has its one icon next to the word before it.
+            const bool at_left = std::strcmp(button, "DPADLR") == 0 || std::strcmp(button, "DPADUD") == 0;
+            const float x0 = slot_x + (at_left ? 0.0f : (slot_w - side * (float)n) / 2.0f), y0 = top + (hu - side) / 2.0f;
+            for (int k = 0; k < n; k++) piece(names[k], x0 + (float)k * side, y0, side, side);
+            if (text_state) {
+                return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager), MEM_HU(kVres1, (gpr)gGfxManager));
+            }
+            return g;
+        }
+    }
+    SlotFace face = slot_face(button);
+    if (style == aidyn::input::IconStyle::Nintendo64) {  // Home and Capture: named caps (no pictures yet)
+        if (std::strcmp(button, "L3") == 0) face = SlotFace{ "Home", nullptr, "Home" };
+        if (std::strcmp(button, "R3") == 0) face = SlotFace{ "Capt" };
+    }
     constexpr float kFaceCentre = 5.95f;  // texels from the cap's top (make_branding.py: KEY_FACE_CENTRE)
     constexpr float kPad = 2.0f;  // the cap pieces' and mice's transparent texels at the right (make_branding.py: KEY_PAD)
     if (face.mouse != nullptr) {
@@ -13245,7 +13328,7 @@ void update_glyph_widths(uint8_t* rdram, recomp_context* ctx) {
     title_versions_watchdog();
     const gpr font = MEM_W(0, kFontPtr);
     if (!heap_pointer(font)) return;
-    const bool keys = aidyn::input::keyboard_last();
+    const bool keys = aidyn::input::icon_style() == aidyn::input::IconStyle::Keys;  // (a pad's icons take the cells' own widths)
     for (uint32_t f = 0; f < 3; f++) {
         const gpr sub = glyph_face(rdram, font, f);
         if (sub == 0) continue;
@@ -13264,7 +13347,7 @@ void update_glyph_widths(uint8_t* rdram, recomp_context* ctx) {
 // N64BorgImageDraw's entry (a0 the display list, a1 the picture, a2 and a3 the position as floats, the stack the part of
 // the picture, its scale at +0x20 and +0x24): a button cell of the font's sheet, while keys are shown, is drawn as a cap.
 bool glyph_as_key(uint8_t* rdram, recomp_context* ctx) {
-    if (!aidyn::input::keyboard_last()) return false;
+    if (aidyn::input::icon_style() == aidyn::input::IconStyle::Xbox) return false;
     const gpr font = MEM_W(0, (gpr)(int32_t)0x800D968C);
     if (font == 0 || (uint32_t)ctx->r5 == 0) return false;
     for (uint32_t f = 0; f < 3; f++) {

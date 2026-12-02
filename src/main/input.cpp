@@ -15,6 +15,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "SDL2/SDL.h"
@@ -60,6 +61,7 @@ namespace {
     std::atomic<uint32_t> injected_bits{ 0 };       // aidyn::input::press: a button the game is given for a moment, as if pressed
     std::atomic<long long> injected_until_ms{ 0 };
     std::atomic<long long> stick_keys_until_ms{ 0 };  // aidyn::input::set_stick_keys: the right stick is the port's for now        // presses (and a held D-pad's repeats) since take_menu_keys
+    std::atomic_int pad_kind{ 0 };  // the pad in use, for the prompts: 0 Xbox (or none), 1 PlayStation, 2 Nintendo 64 (aidyn::input::icon_style)
     std::atomic_int last_device{ -1 };  // 0 the pad, 1 the keyboard or mouse, -1 neither yet (the keyboard if there is no pad)
     std::atomic_bool pad_b{ false };  // the pad's B (not the keyboard's or the mouse's)
     std::atomic_bool quicksave_pressed{ false };  // LB pressed in the field: aidyn::input::quicksave_asked
@@ -196,6 +198,15 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
     {
         std::lock_guard lock{ pad_mutex };
         follow_active_pad();
+        {
+            int kind = 0;
+            if (pad != nullptr) {
+                const SDL_GameControllerType type = SDL_GameControllerGetType(pad);
+                if (is_n64_pad(pad)) kind = 2;
+                else if (type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4 || type == SDL_CONTROLLER_TYPE_PS5) kind = 1;
+            }
+            pad_kind.store(kind, std::memory_order_relaxed);
+        }
         if (pad != nullptr) {
             auto down = [&](SDL_GameControllerButton btn) { return SDL_GameControllerGetButton(pad, btn) != 0; };
             if (is_n64_pad(pad)) {
@@ -500,6 +511,19 @@ bool aidyn::input::keyboard_last() {
     if (d >= 0) return d == 1;
     std::lock_guard lock{ pad_mutex };
     return pad == nullptr;  // nothing pressed yet: the keyboard when there is no pad
+}
+
+aidyn::input::IconStyle aidyn::input::icon_style() {
+    if (keyboard_last()) return IconStyle::Keys;
+    static const std::string chosen = aidyn::settings::graphics().button_icons;
+    if (chosen == "xbox") return IconStyle::Xbox;
+    if (chosen == "playstation") return IconStyle::PlayStation;
+    if (chosen == "nintendo64") return IconStyle::Nintendo64;
+    switch (pad_kind.load(std::memory_order_relaxed)) {
+    case 1: return IconStyle::PlayStation;
+    case 2: return IconStyle::Nintendo64;
+    default: return IconStyle::Xbox;
+    }
 }
 
 bool aidyn::input::pad_b_held() {

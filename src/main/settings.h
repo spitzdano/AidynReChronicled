@@ -77,6 +77,7 @@ namespace aidyn::settings {
         int inventory_sort = 1;      // the pause menu's inventory list order (Y): 0 as the game keeps it, 1 by type, 2 by name
         bool tabbed_lists = true;    // the pause menu's inventory and spells lists drawn by the port (tabs, headings, sorting); false: the game's own
         bool details = false;        // the pause menu's Details switch (X on the inventory): a card for the highlighted item in place of the paper doll
+        std::string button_icons = "auto"; // the buttons the prompts show: "auto" (the pad in use: PlayStation, Nintendo 64, else Xbox), "xbox", "playstation", "nintendo64"
         bool button_prompts = true;  // the port's other prompts: menu hints (Equip, Lists, Take...), LB / RB at page arrows, party switch
         bool turn_order = true;      // combat: the round's turn order across the top of the screen, then the next round's
         bool combat_log = true;      // combat: the log of the fight's messages at the bottom left

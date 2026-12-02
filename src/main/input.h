@@ -22,6 +22,11 @@ namespace aidyn::input {
     void set_menu_keys(uint32_t mask);      // the pause menu's own lists are up: those of C-down 4, C-up 8, D-up 0x800, D-down 0x400, L 0x20, R 0x10 are the port's (a mask with D-up / down takes the left stick's too); 0 = none; refresh every frame
     uint32_t take_menu_keys();              // their presses since the last call, as N64 button bits (C-down 4, C-up 8, D-up 0x800, D-down 0x400, L 0x20, R 0x10); a held up / down repeats
     bool controls_card();                   // the controls card shown (settings.json graphics.controls_card)
+    // What the prompts show: key caps while the keyboard or mouse was used last, else the buttons of the pad in use: PlayStation
+    // (a PS3, PS4 or PS5 pad), Nintendo 64 (the Switch Online N64 pad) or Xbox (any other: the pictures as they are). settings.json
+    // graphics.button_icons ("auto", "xbox", "playstation", "nintendo64") picks one whatever the pad.
+    enum class IconStyle { Xbox, PlayStation, Nintendo64, Keys };
+    IconStyle icon_style();
     bool keyboard_last();                   // the keyboard or mouse was used last (a pad's presses count for the pad): prompts show keys
     bool pad_b_held();                      // the pad's own B held (the Controls page: it cancels listening)
     bool start_held();                      // N64 Start held (Menu, keyboard Enter), as last polled
