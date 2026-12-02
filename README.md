@@ -359,7 +359,8 @@ Xbox ones), made into pictures by `tools/branding/make_branding.py` (`pp_<name>`
 (`pad_icons` in `src/game/patches.cpp`, through `draw_button_cap`), and the menus' plain-text hints name the pad's buttons
 (`pad_name`). Under Steam Input, Steam's virtual pad is an Xbox pad to SDL, so turn Steam Input off for the game (Properties,
 Controller) for the real pad to be seen: that also lets a pad work at all when Steam's desktop layout would hold it. Home and
-Capture have no icons yet: their prompts are named caps.
+Capture have their own icons. The Controls page lists the keyboard's and the mouse's bindings only (a pad's buttons are fixed): while a pad is in use its
+rows are named with that pad's buttons ("C-down  Details, spells") and a line says the pad's buttons are fixed.
 
 **Handheld (Bazzite, ROG Xbox Ally X).** `tools/ally/` builds a copy that runs on other Linux systems (in a container,
 glibc 2.38, its own SDL2), Steam art, and the installer that adds the game to Steam (the release README has the

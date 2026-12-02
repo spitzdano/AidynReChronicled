@@ -9422,7 +9422,14 @@ namespace {
 
     std::string ctl_label(const CtlRow& r) {
         switch (r.kind) {
-        case CtlRow::kBinding: return aidyn::controls::info(r.action).label;
+        case CtlRow::kBinding: {
+            // The actions are named after the Xbox pad's buttons ("LT  Sneak, end turn"); while a pad of another kind is in use its names
+            // stand in, so the row says which of its buttons the key stands for.
+            std::string label = aidyn::controls::info(r.action).label;
+            const size_t gap = label.find("  ");
+            if (gap != std::string::npos) label = pad_name(label.substr(0, gap).c_str()) + label.substr(gap);
+            return label;
+        }
         case CtlRow::kMouseLook: return "Mouse look";
         case CtlRow::kSensitivity: return "Mouse sensitivity";
         case CtlRow::kInvertTilt: return "Mouse tilt inverted";
@@ -9630,6 +9637,9 @@ namespace {
                                  : rows[ctl.row].kind == CtlRow::kBinding ? a_key + ": bind   " + y_key + ": clear   " + b_key + ": back"
                                                                           : a_key + " / left / right: change   " + b_key + ": back";
         g = ctl_text(rdram, ctx, g, hint, centre, hint_y, kCtlScale, ink_normal, h.fade, false, true);
+        if (!kb) {  // a pad is in use: these are the keyboard's and the mouse's; its own buttons can't be changed
+            g = ctl_text(rdram, ctx, g, "Keyboard and mouse controls. The pad's buttons are fixed.", centre, hint_y + 6.0f, kCtlScale * 0.85f, ink_empty, h.fade, false, true);
+        }
         g = ctl_text(rdram, ctx, g, std::to_string(ctl.row + 1) + " / " + std::to_string(n), right, h.title ? kPanelTitleY + 2.0f : top - 30.0f,
                      0.55f, ink_normal, h.fade, true);
         return false;
@@ -13114,10 +13124,11 @@ std::string pad_name(const char* xbox_name) {
     switch (aidyn::input::icon_style()) {
     case aidyn::input::IconStyle::PlayStation:
         for (const auto& m : { std::pair{ "A", "Cross" }, { "B", "Circle" }, { "X", "Square" }, { "Y", "Triangle" }, { "LB", "L1" }, { "RB", "R1" },
-                               { "LT", "L2" }, { "RT", "R2" } }) if (n == m.first) return m.second;
+                               { "LT", "L2" }, { "RT", "R2" }, { "View", "Create" }, { "Menu", "Options" } }) if (n == m.first) return m.second;
         break;
     case aidyn::input::IconStyle::Nintendo64:
-        for (const auto& m : { std::pair{ "X", "C-down" }, { "Y", "C-up" }, { "LB", "L" }, { "RB", "R" }, { "LT", "Z" }, { "RT", "C-right" } }) if (n == m.first) return m.second;
+        for (const auto& m : { std::pair{ "X", "C-down" }, { "Y", "C-up" }, { "LB", "L" }, { "RB", "R" }, { "LT", "Z" }, { "RT", "C-right" },
+                               { "View", "C-left" }, { "Menu", "Start" } }) if (n == m.first) return m.second;
         break;
     default:
         break;
