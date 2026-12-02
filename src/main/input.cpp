@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <vector>
@@ -90,6 +91,23 @@ namespace {
                 if (pad == nullptr) pad = p;
             }
         }
+    }
+
+    // The Nintendo Switch Online N64 controller (USB 057e:2019, the same over Bluetooth), which SDL types as a plain
+    // gamepad: its buttons arrive under Xbox names that don't match what is printed on it (C-left is "x", C-up "y",
+    // C-right "back", C-down the right trigger, Z the left trigger, Home "guide", Capture "misc1": tools/dev/padprobe.sh,
+    // Linux's driver, 2026-12-01). It has the N64's own buttons and no right stick, so it is read as an N64 pad, button
+    // for button, rather than as an Xbox one (#82). Re-read whenever the pad in use changes.
+    bool is_n64_pad(SDL_GameController* p) {
+        static SDL_GameController* known = nullptr;
+        static bool known_n64 = false;
+        if (p != known) {
+            known = p;
+            const char* name = p != nullptr ? SDL_GameControllerName(p) : nullptr;
+            known_n64 = p != nullptr && ((SDL_GameControllerGetVendor(p) == 0x057e && SDL_GameControllerGetProduct(p) == 0x2019) ||
+                                         (name != nullptr && std::strstr(name, "N64") != nullptr && std::strstr(name, "Nintendo") != nullptr));
+        }
+        return known_n64;
     }
 
     // Something pressed or moved on this controller (not the slight drift of a stick at rest).
@@ -179,6 +197,29 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
         follow_active_pad();
         if (pad != nullptr) {
             auto down = [&](SDL_GameControllerButton btn) { return SDL_GameControllerGetButton(pad, btn) != 0; };
+            if (is_n64_pad(pad)) {
+                // The N64 pad: every button is the N64 button of that name (the C buttons arrive as X, Y, Back and the right
+                // trigger: see is_n64_pad). No right stick: the camera is R held with the stick, as the game has it; Capture
+                // recentres it (the right stick's click on other pads) and Home turns fast-forward on and off (L3).
+                if (down(SDL_CONTROLLER_BUTTON_A)) b |= A;
+                if (down(SDL_CONTROLLER_BUTTON_B)) { b |= B; pad_b_now = true; }
+                if (down(SDL_CONTROLLER_BUTTON_X)) b |= CL;
+                if (down(SDL_CONTROLLER_BUTTON_Y)) b |= CU;
+                if (down(SDL_CONTROLLER_BUTTON_BACK)) b |= CR;
+                if (axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.3f) b |= CD;
+                if (axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.3f) b |= Z;
+                if (down(SDL_CONTROLLER_BUTTON_START)) b |= START;
+                if (down(SDL_CONTROLLER_BUTTON_DPAD_UP)) b |= DU;
+                if (down(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) b |= DD;
+                if (down(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) b |= DL;
+                if (down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) b |= DR;
+                if (down(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) b |= L;
+                if (down(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) b |= R;
+                click = down(SDL_CONTROLLER_BUTTON_MISC1);  // Capture: recentre the camera
+                l3 = down(SDL_CONTROLLER_BUTTON_GUIDE);     // Home: fast-forward on / off
+                sx = apply_deadzone(axis(SDL_CONTROLLER_AXIS_LEFTX));
+                sy = -apply_deadzone(axis(SDL_CONTROLLER_AXIS_LEFTY));
+            } else {
             // Xbox-style pad -> N64. The right stick is the camera (src/game/patches.cpp), so the C buttons are on
             // face buttons and RT: X = C-down (Details; in combat, spells), Y = C-up (in combat, items and potions),
             // View = C-left and RT = C-right (next party member in the pause menu, where LT is C-left: set_menu_mode).
@@ -203,6 +244,7 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
             sy = -apply_deadzone(axis(SDL_CONTROLLER_AXIS_LEFTY));
             rx = apply_deadzone(cx);
             ry = -apply_deadzone(cy);
+            }
         }
     }
 
