@@ -169,6 +169,16 @@ two bindings to an action, and the mouse's sensitivity is there too. While the k
 the on-screen prompts (the controls card on LB, the menu hints, the page arrows, "Continue" in conversations) show your
 keys instead of the controller's buttons.
 
+**PlayStation and Nintendo 64 pads.** The table above is the Xbox layout. A PS3, PS4 or PS5 pad works the same, button for button
+(Cross is A, Circle B, Square X, Triangle Y, Create or Share the View button, Options Menu, L1 and R1, L2 and R2) and shows
+PlayStation icons. The Nintendo Switch Online N64 pad is read as an N64 pad, each button as the N64 button of its name, and shows
+Nintendo 64 icons. It has no right stick: the camera is R held with the stick, Capture recentres it, Home turns fast-forward on and
+off, and in the pause menu, shops and trainers C-left and C-right turn the pages (and switch Buy and Sell) and Z is the next party
+member. A pad's buttons are fixed (the Controls page rebinds the keyboard and the mouse only). If you start the game from Steam,
+turn **Steam Input** off for it (Properties, Controller, Disable Steam Input), or Steam hands the game a virtual Xbox pad in place
+of the real one. `button_icons` in `settings.json` (graphics) picks the icons by hand: `"auto"`, `"xbox"`, `"playstation"` or
+`"nintendo64"`.
+
 ## Settings, saves, logs
 
 All in the data folder (see "Your ROM and the data folder"):
