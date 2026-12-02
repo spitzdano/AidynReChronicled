@@ -191,6 +191,7 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
     bool l3 = false;
     bool keyboard_ff = false;
     bool pad_b_now = false;
+    uint16_t pad_c = 0;  // the N64 pad's C-left, C-right and Z (the pause menu uses them differently: below)
 
     {
         std::lock_guard lock{ pad_mutex };
@@ -200,7 +201,8 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
             if (is_n64_pad(pad)) {
                 // The N64 pad: every button is the N64 button of that name (the C buttons arrive as X, Y, Back and the right
                 // trigger: see is_n64_pad). No right stick: the camera is R held with the stick, as the game has it; Capture
-                // recentres it (the right stick's click on other pads) and Home turns fast-forward on and off (L3).
+                // recentres it (the right stick's click on other pads) and Home turns fast-forward on and off (L3). In the pause
+                // menu C-left and C-right turn the pages (the right stick's flicks) and Z is the next party member.
                 if (down(SDL_CONTROLLER_BUTTON_A)) b |= A;
                 if (down(SDL_CONTROLLER_BUTTON_B)) { b |= B; pad_b_now = true; }
                 if (down(SDL_CONTROLLER_BUTTON_X)) b |= CL;
@@ -219,6 +221,7 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
                 l3 = down(SDL_CONTROLLER_BUTTON_GUIDE);     // Home: fast-forward on / off
                 sx = apply_deadzone(axis(SDL_CONTROLLER_AXIS_LEFTX));
                 sy = -apply_deadzone(axis(SDL_CONTROLLER_AXIS_LEFTY));
+                pad_c = b & (CL | CR | Z);
             } else {
             // Xbox-style pad -> N64. The right stick is the camera (src/game/patches.cpp), so the C buttons are on
             // face buttons and RT: X = C-down (Details; in combat, spells), Y = C-up (in combat, items and potions),
@@ -372,7 +375,8 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
         static long long pulse_until = 0;
         static uint16_t pulse_bit = 0;
         const long long now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const bool right = rx > 0.7f, left = rx < -0.7f;
+        // The N64 pad has no right stick: its C-left and C-right turn the pages (Z is the next party member, below).
+        const bool right = rx > 0.7f || (pad_c & CR) != 0, left = rx < -0.7f || (pad_c & CL) != 0;
         if ((right || left) && !flicked) {
             flicked = true;
             if (now_ms < stick_keys_until_ms.load(std::memory_order_relaxed)) {  // the port's own list has it (a shop: Buy and Sell): an edge, no page turned
@@ -424,6 +428,10 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
     // In the pause menu, a trainer and a shop LT (Z) is the previous party member (C-left, the game's), and View does
     // nothing (spitzdano: LT is the easier reach; the game gave Z the page turns L already has).
     if (menu_mode.load(std::memory_order_relaxed)) {
+        if (pad_c != 0) {  // the N64 pad: C-left and C-right turned the pages (above) and don't reach the game; Z is the next party member (C-right)
+            b &= ~(pad_c & (CL | CR | Z));
+            if (pad_c & Z) b |= CR;
+        }
         const bool lt = (b & Z) != 0;
         b &= ~(CL | Z);
         if (lt) b |= CL;
