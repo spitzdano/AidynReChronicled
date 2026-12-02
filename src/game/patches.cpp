@@ -13187,7 +13187,16 @@ gpr draw_button_cap(uint8_t* rdram, gpr g, const char* button, float x, float y,
             // Centred, but the D-pad hints' wide slot (two caps for keys) has its one icon next to the word before it.
             const bool at_left = std::strcmp(button, "DPADLR") == 0 || std::strcmp(button, "DPADUD") == 0;
             const float x0 = slot_x + (at_left ? 0.0f : (slot_w - side * (float)n) / 2.0f), y0 = top + (hu - side) / 2.0f;
-            for (int k = 0; k < n; k++) piece(names[k], x0 + (float)k * side, y0, side, side);
+            // Each picture is drawn at whole pixels (RT64 snaps a rectangle's top and left edges to them, and a picture starting between
+            // pixels lost its top row: the rim cut flat) and larger by its transparent texels at the right and bottom (kPadIconPad,
+            // make_branding.py PAD_ICON_PAD: the renderer repeats a picture's last row and column over the unit it draws too many).
+            for (int k = 0; k < n; k++) {
+                const int i = find_image(names[k]);
+                if (i < 0) continue;
+                const auto& img = aidyn::branding::kImages[i];
+                const float scale = (float)img.w / (float)(img.w - 2), draw = side * scale;
+                g = draw_rgba16(rdram, g, (size_t)i, std::round((x0 + (float)k * side) * hs), std::round(y0 * vs), draw * hs / img.w, draw * vs / img.h);
+            }
             if (text_state) {
                 return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager), MEM_HU(kVres1, (gpr)gGfxManager));
             }
@@ -13197,7 +13206,7 @@ gpr draw_button_cap(uint8_t* rdram, gpr g, const char* button, float x, float y,
     SlotFace face = slot_face(button);
     if (style == aidyn::input::IconStyle::Nintendo64) {  // Home and Capture: named caps (no pictures yet)
         if (std::strcmp(button, "L3") == 0) face = SlotFace{ "Home", nullptr, "Home" };
-        if (std::strcmp(button, "R3") == 0) face = SlotFace{ "Capt" };
+        if (std::strcmp(button, "R3") == 0) face = SlotFace{ "CAP" };
     }
     constexpr float kFaceCentre = 5.95f;  // texels from the cap's top (make_branding.py: KEY_FACE_CENTRE)
     constexpr float kPad = 2.0f;  // the cap pieces' and mice's transparent texels at the right (make_branding.py: KEY_PAD)

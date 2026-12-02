@@ -1029,7 +1029,7 @@ for _name, _buttons in ICON_BUTTONS.items():
 
 
 # The PlayStation and Nintendo 64 button icons (art/buttons/playstation and art/buttons/nintendo64: Codex, 2026-12-01, from the
-# Xbox ones), pp_<name> and pn_<name>, 12 x 12 texels. While a pad of that kind is in use (aidyn::input::icon_style) the game
+# Xbox ones), pp_<name> and pn_<name>, 12 x 12 texels (and 2 transparent after, below and right). While a pad of that kind is in use (aidyn::input::icon_style) the game
 # draws a keyboard twin's slots (and the icons in its own text) with these instead of the keys (src/game/patches.cpp,
 # draw_button_cap, pad_icons). A name both sets share and drew the same ("DPad") is made once, the first set's.
 PAD_ICON_SETS = [
@@ -1038,19 +1038,24 @@ PAD_ICON_SETS = [
 ]
 
 
+PAD_ICON = 12      # texels: the painted icon
+PAD_ICON_PAD = 2   # transparent texels after it, at the right and the bottom: the renderer draws a picture a unit larger than its
+                   # texels cover and repeats the last column and row over it (which showed as a stub on the button's rim)
+
+
 def pad_icon_piece(path):
-    """A button icon's painting, scaled to the picture (premultiplied)."""
+    """A button icon's painting, scaled to PAD_ICON texels square with PAD_ICON_PAD transparent ones after it (premultiplied)."""
     def draw(w, h):
         import tempfile
         from pngio import read_png
         with tempfile.TemporaryDirectory() as t:
             small = Path(t) / "i.png"
-            subprocess.run(["magick", str(path), "-filter", "Lanczos", "-resize", f"{w * SS}x{h * SS}!", "-background", "none",
-                            f"PNG32:{small}"], check=True)
+            subprocess.run(["magick", str(path), "-filter", "Lanczos", "-resize", f"{(w - PAD_ICON_PAD) * SS}x{(h - PAD_ICON_PAD) * SS}!",
+                            "-background", "none", f"PNG32:{small}"], check=True)
             pw, ph, rgba = read_png(small)
         a = np.frombuffer(bytes(rgba), np.uint8).reshape(ph, pw, 4).astype(np.float32) / 255
         a[..., :3] *= a[..., 3:]
-        return a.copy()
+        return np.pad(a, ((0, PAD_ICON_PAD * SS), (0, PAD_ICON_PAD * SS), (0, 0))).copy()
     return draw
 
 
@@ -1058,7 +1063,7 @@ for _prefix, _folder, _names in PAD_ICON_SETS:
     for _n in _names:
         _f = PROJECT / "art/buttons" / _folder / f"{_n}.png"
         if _f.exists():
-            IMAGES.append((f"{_prefix}_{_n}", 12, 12, pad_icon_piece(_f)))
+            IMAGES.append((f"{_prefix}_{_n}", PAD_ICON + PAD_ICON_PAD, PAD_ICON + PAD_ICON_PAD, pad_icon_piece(_f)))
 
 
 BESTIARY_TILES = {}  # name -> (w, h, big-endian RGBA16 bytes): the drawings' tiles, written to bestiary.bin
