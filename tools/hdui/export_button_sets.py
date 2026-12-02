@@ -71,12 +71,20 @@ NINTENDO64 = [
     ("DPad", "DPad", "A D-pad cross, same shape as the reference DPad: four arms, dark slate surface, bronze-gold rim. A small cream dot in the centre."),
     ("Stick", "LS", "The Nintendo 64's analogue stick seen from above: a dark slate round base with the bronze rim and a lighter grey round dome inside it (a little smaller than the reference LS's cap), with a few fine concentric ring lines on the dome for grip. No letter."),
 ]
+# Home and Capture, the Switch Online N64 pad's two extra buttons (fast-forward and camera recentre in the port): drawn after the rest of the set.
+NINTENDO64_EXTRA = [
+    ("Home", "L3", "A small round button as the reference View (round, dark slate surface, bronze-gold rim), the same size as the other round buttons of the Nintendo 64 set in reference-n64/. One bold house symbol in cream (#f4ecd2): a simple pitched roof over a body with a small door cut out (the Nintendo Switch's Home button symbol), filling about 55% of the disc, no text."),
+    ("Capture", "R3", "A small round button as the reference View (round, dark slate surface, bronze-gold rim), the same size as the other round buttons of the Nintendo 64 set in reference-n64/. One bold capture symbol in cream (#f4ecd2): a square outline with softly rounded corners and a solid circle in its centre (the Nintendo Switch's Capture button symbol), filling about 55% of the disc, no text."),
+]
 SHAPE = {"CRight": "Y"}  # icons whose shape is another Xbox icon's (the C-right button is round, RT is a trigger)
 SETS = {
     "playstation": dict(title="PlayStation", pack="AidynButtonsPlayStation", folder="playstation", icons=PLAYSTATION,
                         about="DualSense names and symbols (Create and Options). Each face button takes the place of the Xbox button in the same position: Cross is the bottom button (Xbox A), Circle right (B), Square left (X), Triangle top (Y)."),
     "nintendo64": dict(title="Nintendo 64", pack="AidynButtonsNintendo64", folder="nintendo64", icons=NINTENDO64,
                        about="The Nintendo 64 pad's own buttons, as the game itself names them. It has no right stick, so there is no RS, L3 or R3: the game's camera is R held with the stick. The icons are the N64 buttons the port already maps the Xbox ones to."),
+    "nintendo64-extra": dict(title="Nintendo 64 (Home and Capture)", pack="AidynButtonsNintendo64Extra", folder="nintendo64", icons=NINTENDO64_EXTRA,
+                             also=("reference-n64", "nintendo64"),
+                             about="Two more buttons for the Nintendo 64 set that is already drawn (reference-n64/ holds its 12 icons: match them exactly: the same rim, surface, size and hand). Home and Capture are the Switch Online N64 pad's extra buttons; the Xbox icons L3 and R3 stand for them in the reference/ folder (the thumbstick-click discs), only for the size and position."),
 }
 
 README = """# Aidyn ReChronicled: {title} button icons
@@ -136,6 +144,14 @@ def build(key):
         p = BRANDING / f"{pattern}.png"
         if p.exists():
             shutil.copyfile(p, root / "in-game-xbox" / p.name.replace("@8x", ""))
+    if "also" in spec:  # another folder of finished icons as a style reference
+        folder, art = spec["also"]
+        (root / folder).mkdir()
+        names = sorted(f.stem for f in (PROJECT / "art/buttons" / art).glob("*.png"))
+        for n in names:
+            shutil.copyfile(PROJECT / "art/buttons" / art / f"{n}.png", root / folder / f"{n}.png")
+        magick("montage", "-label", "%t", *[root / folder / f"{n}.png" for n in names], "-tile", "6x", "-geometry", "200x200+8+8",
+               "-background", "#c8b48e", "-pointsize", "16", root / f"{folder}-sheet.png")
     entries, prompts = [], []
     for name, replaces, prompt in spec["icons"]:
         n64, does = export_prompts.BUTTONS[replaces]

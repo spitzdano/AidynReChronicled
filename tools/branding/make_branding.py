@@ -1034,7 +1034,7 @@ for _name, _buttons in ICON_BUTTONS.items():
 # draw_button_cap, pad_icons). A name both sets share and drew the same ("DPad") is made once, the first set's.
 PAD_ICON_SETS = [
     ("pp", "playstation", ["Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Create", "Options", "DPad", "LS", "RS", "L3", "R3"]),
-    ("pn", "nintendo64", ["A", "B", "CUp", "CDown", "CLeft", "CRight", "Z", "L", "R", "Start", "DPad", "Stick"]),
+    ("pn", "nintendo64", ["A", "B", "CUp", "CDown", "CLeft", "CRight", "Z", "L", "R", "Start", "DPad", "Stick", "Home", "Capture"]),
 ]
 
 

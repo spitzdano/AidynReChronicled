@@ -13089,10 +13089,10 @@ namespace {
             { "A", { "pn_A" } }, { "B", { "pn_B" } }, { "CD", { "pn_CDown" } }, { "CU", { "pn_CUp" } },
             { "CL", { "pn_CLeft" } }, { "CR", { "pn_CRight" } }, { "START", { "pn_Start" } }, { "Z", { "pn_Z" } },
             { "L", { "pn_L" } }, { "R", { "pn_R" } }, { "LS", { "pn_Stick" } },
+            { "L3", { "pn_Home" } }, { "R3", { "pn_Capture" } },  // (drawn after the rest: until then caps with their names)
             { "RS", { "pn_R", "pn_Stick" } },  // the camera: R held, and the stick
             { "RSL", { "pn_CLeft" } }, { "RSR", { "pn_CRight" } },  // the pages: C-left and C-right
             { "DPAD", { "pn_DPad" } }, { "DPADLR", { "pn_DPad" } }, { "DPADUD", { "pn_DPad" } },
-            // (L3 and R3, Home and Capture there, have no picture: caps with their names)
         };
         const bool n64 = style == aidyn::input::IconStyle::Nintendo64;
         if (n64 && party_z_next && button == "CR") {
@@ -13101,7 +13101,7 @@ namespace {
         }
         const auto& table = n64 ? kNintendo64 : kPlayStation;
         const auto it = table.find(button);
-        if (it == table.end()) return 0;
+        if (it == table.end() || find_image(it->second[0]) < 0) return 0;  // (no picture: a cap with the name)
         out[0] = it->second[0];
         out[1] = it->second[1];
         return it->second[1] != nullptr ? 2 : 1;
