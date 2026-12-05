@@ -1049,6 +1049,41 @@ func = "some_ref_obj_lookup_func"
 before_vram = 0x80056B38
 text = "extern int aidyn_emptied_for_good(uint8_t* rdram, recomp_context* ctx); if (aidyn_emptied_for_good(rdram, ctx)) return;"
 
+# Fixed loot (Fair play): while a chest's loot is rolled (get_chest_loot), a fixed fight is set up (battle_setup_func:
+# its enemies, battlefield) and its spoils are rolled (calc_combat_loot), the game's random number generator runs from
+# a seed made from the playthrough's own and that chest's or group's place, then goes back to where it was. So
+# reloading a save can't change them. battle_setup_func's entry is aidyn_battle_setup's (above); load_camp_ambush's
+# entry forgets the last fixed fight, so a camp ambush's spoils stay random.
+[[patches.hook]]
+func = "get_chest_loot"
+before_vram = 0x8006B814
+text = "extern void aidyn_fixed_chest_begin(uint8_t* rdram, recomp_context* ctx); aidyn_fixed_chest_begin(rdram, ctx);"
+
+[[patches.hook]]
+func = "get_chest_loot"
+before_vram = 0x8006B95C
+text = "extern void aidyn_fixed_loot_end(uint8_t* rdram); aidyn_fixed_loot_end(rdram);"
+
+[[patches.hook]]
+func = "battle_setup_func"
+before_vram = 0x800096D4
+text = "extern void aidyn_fixed_loot_end(uint8_t* rdram); aidyn_fixed_loot_end(rdram);"
+
+[[patches.hook]]
+func = "calc_combat_loot"
+before_vram = 0x8005E2AC
+text = "extern void aidyn_fixed_spoils_begin(uint8_t* rdram, recomp_context* ctx); aidyn_fixed_spoils_begin(rdram, ctx);"
+
+[[patches.hook]]
+func = "calc_combat_loot"
+before_vram = 0x8005E40C
+text = "extern void aidyn_fixed_loot_end(uint8_t* rdram); aidyn_fixed_loot_end(rdram);"
+
+[[patches.hook]]
+func = "load_camp_ambush"
+before_vram = 0x800096DC
+text = "extern void aidyn_camp_ambush(void); aidyn_camp_ambush();"
+
 # The field's party portrait row (src/game/patches.cpp "Party portraits (field)"): Portraits::DrawParty's entry draws it
 # in the turn order bar's pieces while the redrawn art shows (the game's own frames and portraits then not drawn).
 [[patches.hook]]

@@ -497,9 +497,9 @@ reason. On Hyprland, Omarchy's default window opacity lets the desktop show thro
 
 All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
 
-- **Achievements (#42).** 72 milestones in eight groups: Story (21), Side quests (5: Trahern's sword, Pandara's amulet, a strange letter, the wild man
+- **Achievements (#42).** 73 milestones in eight groups: Story (21), Side quests (5: Trahern's sword, Pandara's amulet, a strange letter, the wild man
   of the bog, Elisheva's tomb),
-  Bosses (3), Optional bosses (8), Companions (15), Exploration (2), Growth (6) and Feats (12: five, and the seven
+  Bosses (3), Optional bosses (8), Companions (15), Exploration (2), Growth (6) and Feats (13: five, and the eight
   fair play ones; Action Edition has no Fair Trader, and only the Original has Old Stock). Most are read from the event flags the game
   keeps in its saves (journal entries, bosses' "killed" flags, companions joining, maps, keys, a spell learned, stats
   and skills), a few counted by the port (a potion brewed: `Party::CraftPotion`'s result; fights won, a flawless fight,
@@ -519,7 +519,7 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
   list: grouped, a medal and the day each was earned. `AIDYN_ACHIEVEMENTS=0` turns them off; `AIDYN_ACH_LOG=1` logs
   each unlock; `AIDYN_ACH_FORCE=id,id` unlocks those once and `AIDYN_SET_FLAGS=f,f` sets event flags as a game begins
   (tests).
-- **Fair play.** New Game opens a panel of five fixes for the original's loopholes, one help and better shops, each fixed for that
+- **Fair play.** New Game opens a panel of six fixes for the original's loopholes, one help and better shops, each fixed for that
   playthrough (shown on the ReChronicled page's Fair play row). The fixes are on by default and each has an achievement
   for finishing the game with it on, and the panel says that turning one off rules that achievement out:
   - *Healer rule* (Honest Healer): a healer can't lay hands on someone who healed them since the party last rested
@@ -545,6 +545,16 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
     another map and was then full again. With the rule each such chest opened is kept with the save (`loot_func`,
     `WriteTo_VoxelChart`) and `some_ref_obj_lookup_func` answers that it is still empty; herb, spice and gem patches
     still regrow. `AIDYN_FAIR_TEST_LOOTED=key,key` starts a new game with those emptied (developers).
+  - *Fixed loot* (Sealed Fate): reloading a save can't change what a chest holds, nor a fixed fight's enemies and
+    spoils. The game rolls them from one random number generator (`gGlobals.rngSeed`, reset to the same value at every
+    start) that the weather, the sky and every fight keep moving, so a chest opened a moment later after a reload was
+    rolled again: save, open, reload until the loot was good. With the rule, while `get_chest_loot`, `battle_setup_func`
+    (how many of each enemy join the group, the battlefield) and `calc_combat_loot` run, the generator runs from a seed
+    made from the playthrough's own (chosen at New Game, kept with the save) and the chest's or the group's place (its
+    map and position), then goes back to where it was, so nothing else the game rolls changes. Each playthrough
+    rolls differently; within one a chest always holds the same, in whatever order chests are opened. Every fight with
+    a group on the map (wanderers, and those a conversation starts, the bosses too) is a fixed one; camp ambushes stay
+    random, and so does the fight itself (hits, damage, spells). `AIDYN_FAIR_LOG=1` logs each fixed roll and its seed.
   - *Treasure sparkle* (off by default; Keen Eye for finishing the game without it): a pulsing star over every
     container within about 20 units still to be opened and holding something (chests, gold, herb, spice and gem
     patches), where the camera can see it: the game's `CheckCollision` on the line from the camera to it (a hit within
@@ -558,7 +568,7 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
     offered in the mods: each stocks its shops its own way (Aidyn Patch 34 of the 75, Plus 52), and Action Edition's
     are where the stock comes from. `AIDYN_BETTER_SHOPS_TEST=1` puts them in any version and game (developers).
   The choice goes with each save the port writes (`save-rules.txt` beside the saves, by the save's hash, with the
-  groups beaten and the chests emptied for good); a save made before has none of the rules and its playthrough can't earn their
+  groups beaten and the chests emptied for good, and fixed loot's seed); a save made before has none of the rules and its playthrough can't earn their
   achievements. `AIDYN_FAIR_LOG=1` logs prices, fights and the voxel chart (developers). The game's cheat codes (typed as a
   name: `!cheater`, `!bingo`, `!slashing`, `!darkside`) stop all achievements in that playthrough.
 - **Sholeh's intelligence.** Saves keep intelligence, willpower, dexterity and strength in 5 bits (at most 31): Sholeh

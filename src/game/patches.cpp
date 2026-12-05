@@ -8939,6 +8939,7 @@ namespace {
             { "fair_alchemy", "True Alchemist", kAchCount, {} },
             { "fair_stay_won", "Settled Scores", kAchCount, {} },
             { "fair_chests", "Fair Finder", kAchCount, {} },
+            { "fair_fixed_loot", "Sealed Fate", kAchCount, {} },
             { "fair_keen_eye", "Keen Eye", kAchCount, {} },
             { "fair_shops", "Old Stock", kAchCount, {} },
         };
@@ -8997,6 +8998,7 @@ namespace {
             { "fair_alchemy", "Finish the game with Honest alchemy on (Fair Play, at New Game)." },
             { "fair_stay_won", "Finish the game with Fights stay won on the whole way (Fair Play, at New Game; turning it off later gives it up)." },
             { "fair_chests", "Finish the game with Chests stay empty on (Fair Play, at New Game)." },
+            { "fair_fixed_loot", "Finish the game with Fixed loot on (Fair Play, at New Game)." },
             { "fair_keen_eye", "Finish the game without the treasure sparkle (Fair Play, at New Game)." },
             { "fair_shops", "Finish the Original with its own shops: Better shops off (Fair Play, at New Game)." },
         };
@@ -9086,9 +9088,9 @@ namespace {
         std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&t));
         ach.unlocked[id] = when;
         if (id == "story_named") {  // the ending: the fair play rules kept all game
-            static const char* kFair[7] = { "fair_healer", "fair_trade", "fair_alchemy", "fair_keen_eye", "fair_chests",
-                                            "fair_stay_won", "fair_shops" };
-            for (int i = 0; i < 7; i++) {
+            static const char* kFair[8] = { "fair_healer", "fair_trade", "fair_alchemy", "fair_keen_eye", "fair_chests",
+                                            "fair_stay_won", "fair_shops", "fair_fixed_loot" };
+            for (int i = 0; i < 8; i++) {
                 if (fair_rule_kept(i)) ach_unlock(kFair[i]);
             }
         }
@@ -12276,11 +12278,20 @@ void title_versions_watchdog() {
 //                   CombatStateFunc_12). With the rule each such win of a group with no conversation (borg_13) is kept
 //                   (its map and voxel), with the save, and some_monsterparty_checker finds it there: the group never
 //                   comes back. Townsfolk keep the game's way.
+//   Fixed loot (Sealed Fate) reloading a save can't change what a chest holds, nor a fixed fight's enemies and
+//                   spoils. The game rolls them all from one random number generator (gGlobals.rngSeed, an LCG reset to
+//                   the same value at every start) that the weather, the sky and every fight keep moving, so opening a
+//                   chest a moment later after a reload rolls it again. With the rule, while get_chest_loot,
+//                   battle_setup_func (the group's numbers, the battlefield) and calc_combat_loot run, it runs from a
+//                   seed made from the playthrough's own (chosen at New Game, kept with the save) and the chest's or
+//                   group's place (its map and position), then goes back to where it was. Each playthrough
+//                   rolls differently; within one, a chest always holds the same. Camp ambushes stay random.
 // The panel's last row is a help rather than a rule: the treasure sparkle ("Treasure sparkle", below), off by default.
 // Once on it stays on for the playthrough (the ReChronicled page can turn it on later, never off), and a playthrough
 // that never had it earns Keen Eye at the end.
-// A record is the save's hash, then the three rules, the sparkle and fights stay won as 0/1 (the rules x for a save from
-// before), then the groups beaten for good (hex, comma-separated; - for none).
+// A record is the save's hash, then the three rules, the sparkle, fights stay won, chests stay empty, better shops and
+// fixed loot as 0/1 (the rules x for a save from before), then the groups beaten and the containers emptied for good
+// (hex, comma-separated; - for none), then the loot seed (hex; a record from before fixed loot has none, and the rule off).
 namespace {
     struct FairRules {
         bool known = true;  // chosen at New Game (false: a save from before, or a playthrough without a record)
@@ -12289,6 +12300,8 @@ namespace {
         bool stay_won = true;
         bool chests = true;
         bool shops = false;  // Better shops: Action Edition's stock (the Original only, off by default)
+        bool fixed_loot = true;
+        uint64_t loot_seed = 0;  // fixed loot's: chosen at New Game
         std::set<uint32_t> beaten;  // groups beaten for good: voxel index << 24 | map (mapDatA, the cell's x, y)
         std::set<uint32_t> looted;  // containers emptied for good: the same keys
     };
@@ -12296,18 +12309,19 @@ namespace {
     FairRules fair_pending;     // the panel's choice, for the game about to begin
     std::map<uint64_t, FairRules> fair_records;
     bool fair_records_loaded = false;
-    // The panel's rows: the three rules, fights stay won, chests stay empty, the sparkle, better shops.
-    constexpr int kFairRows = 7, kStayWonRow = 3, kChestsRow = 4, kSparkleRow = 5, kShopsRow = 6;
+    // The panel's rows: the three rules, fights stay won, chests stay empty, fixed loot, the sparkle, better shops.
+    constexpr int kFairRows = 8, kStayWonRow = 3, kChestsRow = 4, kLootRow = 5, kSparkleRow = 6, kShopsRow = 7;
     constexpr const char* kFairNames[kFairRows] = { "Healer rule", "Fair trade", "Honest alchemy", "Fights stay won",
-                                                     "Chests stay empty", "Treasure sparkle", "Better shops" };
+                                                     "Chests stay empty", "Fixed loot", "Treasure sparkle", "Better shops" };
     constexpr const char* kFairAch[kFairRows] = { "Honest Healer", "Fair Trader", "True Alchemist", "Settled Scores",
-                                                   "Fair Finder", "Keen Eye", "Old Stock" };
+                                                   "Fair Finder", "Sealed Fate", "Keen Eye", "Old Stock" };
     constexpr const char* kFairWhy[kFairRows][2] = {
         { "A healer can't lay hands on someone who", "healed them since the party last rested." },
         { "A shop never sells an item for less than", "it would pay you for it." },
         { "A potion sells for no more than", "its ingredients cost." },
         { "Monsters you have beaten don't come back", "when you return (the original's few did)." },
         { "A chest you have emptied stays empty (the", "original refilled a few; plants regrow)." },
+        { "Reloading can't change what a chest holds,", "nor a set fight's foes and what they drop." },
         { "A star shows the chests and hidden treasure", "near you that you can see, until opened." },
         { "Shops carry Action Edition's stock (by MDoulos):", "fuller, and fitting each trade." },
     };
@@ -12343,6 +12357,7 @@ namespace {
             r.stay_won = bits.size() > 4 && bits[4] == '1';
             r.chests = bits.size() > 5 && bits[5] == '1';
             r.shops = bits.size() > 6 && bits[6] == '1';  // a record from before Better shops: the original's
+            r.fixed_loot = bits.size() > 7 && bits[7] == '1';  // a record from before fixed loot: off
             auto keys = [&](std::set<uint32_t>& into) {
                 std::string list;
                 if (!(words >> list) || list == "-") return;
@@ -12353,11 +12368,15 @@ namespace {
             };
             keys(r.beaten);
             keys(r.looted);
+            std::string seed;
+            if (words >> seed) r.loot_seed = std::stoull(seed, nullptr, 16);
+            if (r.loot_seed == 0) r.fixed_loot = false;  // nothing to roll from
             fair_records[std::stoull(hex, nullptr, 16)] = r;
         }
     }
 
-    // The record's 0/1s (also the log's): the rules, the sparkle, fights stay won, chests stay empty, better shops.
+    // The record's 0/1s (also the log's): the rules, the sparkle, fights stay won, chests stay empty, better shops,
+    // fixed loot.
     std::string fair_bits(const FairRules& r) {
         std::string b;
         for (int i = 0; i < 3; i++) b += r.known ? "01"[r.on[i]] : 'x';
@@ -12365,6 +12384,7 @@ namespace {
         b += r.known ? "01"[r.stay_won] : 'x';
         b += r.known ? "01"[r.chests] : 'x';
         b += r.known ? "01"[r.shops] : 'x';
+        b += r.known ? "01"[r.fixed_loot] : 'x';
         return b;
     }
 
@@ -12376,10 +12396,11 @@ namespace {
 }
 
 // 0-2 the rules, 3 Keen Eye (never the sparkle), 4 chests stay empty, 5 fights stay won, 6 Old Stock (the Original
-// with its own shops: Better shops off).
+// with its own shops: Better shops off), 7 fixed loot.
 bool fair_rule_kept(int i) {
     return i < 3 ? fair_on(i) : i == 3 ? fair.known && !fair.sparkle : i == 4 ? fair.known && fair.chests
-         : i == 5 ? fair.known && fair.stay_won : fair.known && !fair.shops && fair_shops_offered();
+         : i == 5 ? fair.known && fair.stay_won : i == 7 ? fair.known && fair.fixed_loot
+         : fair.known && !fair.shops && fair_shops_offered();
 }
 // Better shops in force now (Action Edition's stock in the Original's shops: "Better shops", below).
 bool better_shops_on() {
@@ -12447,6 +12468,85 @@ void stay_won_turn_off(uint8_t* rdram, recomp_context* ctx) {
     rc_sound(rdram, ctx, 0x740, 60);
 }
 
+// Fixed loot. Each roll the rule fixes runs between a begin (a hook at the game function's entry) and
+// aidyn_fixed_loot_end (one before its only return): the generator's seed is set from the playthrough's and the place's,
+// and put back afterwards, so nothing else the game rolls (the weather, the fight itself) is changed.
+namespace {
+    constexpr gpr kRngSeed = (gpr)(int32_t)0x800D8088;  // gGlobals.rngSeed: Random's one u32, first in gGlobals
+    struct FixedRoll {
+        bool active = false;  // the generator runs from a fixed seed now
+        uint32_t saved = 0;   // where it was, put back at the end
+    } fixed_roll;
+    // The last fixed fight set up (battle_setup_func): its spoils (calc_combat_loot, once it is won) are rolled from
+    // the same place. A camp ambush or a loaded save forgets it.
+    bool fixed_fight = false;
+    uint64_t fixed_fight_place = 0;
+
+    bool fixed_loot_on() { return fair.known && fair.fixed_loot && fair.loot_seed != 0; }
+
+    uint64_t mix64(uint64_t x) {  // SplitMix64's finaliser
+        x += 0x9E3779B97F4A7C15ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        return x ^ (x >> 31);
+    }
+
+    // A chest's or a group's place, the same wherever the party stands: the map (mapDatA), the voxel's position (its
+    // header's first 12 bytes, from the map's data) and `extra` (a chest's loot table, a group's flag and voxel index).
+    uint64_t voxel_place(uint8_t* rdram, gpr v, uint32_t extra) {
+        uint64_t k = mix64(MEM_HU(0, kMapDatA));
+        for (int c = 0; c < 3; c++) k = mix64(k ^ (uint32_t)MEM_W(4 * c, v));
+        return mix64(k ^ extra);
+    }
+
+    // kind: 1 a chest's loot, 2 a fight's setup, 3 its spoils (so the three never share a seed).
+    void fixed_roll_begin(uint8_t* rdram, uint64_t place, uint32_t kind, const char* what) {
+        if (fixed_roll.active) return;
+        fixed_roll.saved = (uint32_t)MEM_W(0, kRngSeed);
+        const uint32_t seed = (uint32_t)mix64(fair.loot_seed ^ mix64(place + kind));
+        MEM_W(0, kRngSeed) = (int32_t)seed;
+        fixed_roll.active = true;
+        static const bool log = std::getenv("AIDYN_FAIR_LOG") != nullptr;
+        if (log) {
+            fprintf(stdout, "Fair play: fixed loot, %s at %016llx, seed %08x\n", what, (unsigned long long)place, seed);
+            fflush(stdout);
+        }
+    }
+
+    void fixed_fight_forget() { fixed_fight = false; }
+
+    uint64_t new_loot_seed() {
+        std::random_device rd;
+        const uint64_t t = (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
+        const uint64_t s = mix64(((uint64_t)rd() << 32 | rd()) ^ t);
+        return s != 0 ? s : 1;
+    }
+}
+
+extern "C" void aidyn_fixed_loot_end(uint8_t* rdram) {
+    if (!fixed_roll.active) return;
+    MEM_W(0, kRngSeed) = (int32_t)fixed_roll.saved;
+    fixed_roll.active = false;
+}
+
+// get_chest_loot's entry (a1 the container: a voxel's, 0x28 into it).
+extern "C" void aidyn_fixed_chest_begin(uint8_t* rdram, recomp_context* ctx) {
+    if (!fixed_loot_on()) return;
+    const gpr v = ctx->r5 - 0x28;
+    if (!heap_pointer(v)) return;
+    fixed_roll_begin(rdram, voxel_place(rdram, v, MEM_HU(0x3C, v)), 1, "a chest");  // container_Dat.LootCat
+}
+
+// calc_combat_loot's entry: the spoils of the fixed fight just won.
+extern "C" void aidyn_fixed_spoils_begin(uint8_t* rdram, recomp_context* ctx) {
+    (void)ctx;
+    if (!fixed_fight || !fixed_loot_on()) return;
+    fixed_fight = false;
+    fixed_roll_begin(rdram, fixed_fight_place, 3, "a fight's spoils");
+}
+
+extern "C" void aidyn_camp_ambush(void) { fixed_fight_forget(); }
+
 void fair_note_save(uint64_t hash) {
     fair_load_records();
     if (!fair.known && !fair.sparkle) return;  // nothing to record: it plays without the rules either way
@@ -12463,14 +12563,17 @@ void fair_note_save(uint64_t hash) {
         }
         return l.empty() ? std::string("-") : l;
     };
-    out << head << fair_bits(fair) << " " << list(fair.beaten) << " " << list(fair.looted) << "\n";
+    char seed[24];
+    snprintf(seed, sizeof seed, "%llx", (unsigned long long)fair.loot_seed);
+    out << head << fair_bits(fair) << " " << list(fair.beaten) << " " << list(fair.looted) << " " << seed << "\n";
 }
 
 void fair_loaded_save(uint64_t hash) {
     fair_load_records();
     const auto it = find_record(fair_records, hash);
-    fair = it != fair_records.end() ? it->second : FairRules{ false, { false, false, false }, false, false, false, false };
+    fair = it != fair_records.end() ? it->second : FairRules{ false, { false, false, false }, false, false, false, false, false, 0 };
     healed_since_rest.clear();
+    fixed_fight_forget();
     fprintf(stdout, "Fair play: loaded save %016llx, %s, %zu groups beaten and %zu containers emptied for good\n",
             (unsigned long long)hash, it != fair_records.end() ? ("rules " + fair_bits(fair)).c_str() : "no record (none on)",
             fair.beaten.size(), fair.looted.size());
@@ -12491,6 +12594,14 @@ namespace {
 extern "C" void aidyn_battle_setup(uint8_t* rdram, recomp_context* ctx) {
     const gpr v = ctx->r4;
     fight_to_keep = heap_pointer(v) && MEM_HU(0x1E, v) == 0 && MEM_W(0x5C, v) == 0;
+    // Fixed loot: the group's numbers and the battlefield are rolled from its place (aidyn_fixed_loot_end at the
+    // return), and its spoils will be (aidyn_fixed_spoils_begin).
+    fixed_fight = false;
+    if (fixed_loot_on() && heap_pointer(v)) {
+        fixed_fight_place = voxel_place(rdram, v, ((uint32_t)ctx->r6 & 0xFFFF) << 16 | ((uint32_t)ctx->r5 & 0xFFFF));
+        fixed_fight = true;
+        fixed_roll_begin(rdram, fixed_fight_place, 2, "a fight");
+    }
     static const bool log = std::getenv("AIDYN_FAIR_LOG") != nullptr;
     if (log && heap_pointer(v)) {
         fprintf(stdout, "Fair play: a fight, group flags %u %u %u, conversation %x, voxel %u%s\n", MEM_HU(0x1C, v), MEM_HU(0x1E, v),
@@ -12731,7 +12842,8 @@ namespace {
 namespace {
     bool& fair_pick(int row) {
         return row < 3 ? fair_pending.on[row] : row == kStayWonRow ? fair_pending.stay_won
-             : row == kChestsRow ? fair_pending.chests : row == kShopsRow ? fair_pending.shops : fair_pending.sparkle;
+             : row == kChestsRow ? fair_pending.chests : row == kLootRow ? fair_pending.fixed_loot
+             : row == kShopsRow ? fair_pending.shops : fair_pending.sparkle;
     }
 }
 
@@ -12794,6 +12906,8 @@ gpr fair_panel(uint8_t* rdram, recomp_context* ctx, gpr g) {
         if (begin) {  // the game's own New Game now (its name entry), this choice the new playthrough's
             fair = fair_pending;
             fair.known = true;
+            fair.loot_seed = new_loot_seed();  // this playthrough's own rolls (fixed loot)
+            fixed_fight_forget();
             // developers: AIDYN_FAIR_TEST_LOOTED=key,key (hex, as save-rules.txt has them) starts with those emptied
             if (const char* t = std::getenv("AIDYN_FAIR_TEST_LOOTED")) {
                 std::istringstream in(t);
@@ -12814,7 +12928,8 @@ gpr fair_panel(uint8_t* rdram, recomp_context* ctx, gpr g) {
     const int fade = fp.fade;
     const CtlHost h{ true, fade, fp.closing, fp.pulse, 0 };
     const float centre = 160.0f;
-    g = title_panel(rdram, ctx, g, 40.0f, 20.0f, 280.0f, 194.0f, (uint32_t)fade);
+    // Eight rows: 12 units taller than the other title panels, the key line moved down with the bottom bar.
+    g = title_panel(rdram, ctx, g, 40.0f, 20.0f, 280.0f, 206.0f, (uint32_t)fade);
     g = ctl_state(rdram, ctx, g);
     g = ctl_text(rdram, ctx, g, "Fair Play", centre, kPanelTitleY, 0.9f, 0xE8C060, fade, false, true);
     g = ctl_text(rdram, ctx, g, "Fixes for the original's loopholes, and a help, set for the whole game.", centre, 46.0f, 0.5f,
@@ -12839,7 +12954,7 @@ gpr fair_panel(uint8_t* rdram, recomp_context* ctx, gpr g) {
     g = ctl_text(rdram, ctx, g, warn, centre, dy + 21.0f, 0.5f, fair_pick(fp.row) != help ? 0x8C8470 : 0xE8A050, fade, false, true);
     const bool kb = aidyn::input::keyboard_last();
     const std::string a_key = kb ? keys_of(aidyn::controls::kA, false) : pad_name("A"), b_key = kb ? keys_of(aidyn::controls::kB, false) : pad_name("B");
-    g = ctl_text(rdram, ctx, g, a_key + ": begin   left / right: change   " + b_key + ": back", centre, 167.0f, 0.55f, 0xC8BFA8,
+    g = ctl_text(rdram, ctx, g, a_key + ": begin   left / right: change   " + b_key + ": back", centre, 179.0f, 0.55f, 0xC8BFA8,
                  fade, false, true);
     return g;
 }
@@ -12849,10 +12964,10 @@ void fair_show(uint8_t* rdram, recomp_context* ctx) {
     // Short: the notice is one line. The rules on, then the sparkle if it is.
     std::string t = "Fair play: none (an older game)";
     if (fair.known) {
-        const char* names[6] = { "Healer", "Trade", "Alchemy", "Stay won", "Chests", "Shops" };
-        const bool on[6] = { fair.on[0], fair_on(1), fair.on[2], fair.stay_won, fair.chests, better_shops_on() };
+        const char* names[7] = { "Healer", "Trade", "Alchemy", "Stay won", "Chests", "Loot", "Shops" };
+        const bool on[7] = { fair.on[0], fair_on(1), fair.on[2], fair.stay_won, fair.chests, fixed_loot_on(), better_shops_on() };
         std::string list;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 7; i++) {
             if (on[i]) list += std::string(list.empty() ? "" : ", ") + names[i];
         }
         t = "Fair play: " + (list.empty() ? std::string("none") : list);
