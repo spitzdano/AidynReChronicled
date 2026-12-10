@@ -10648,6 +10648,7 @@ namespace {
     bool hover_moved_over_rows[3] = {};
     constexpr float kListX0 = 160.0f, kListX1 = 296.0f, kTabsY = 99.0f, kChipY = 115.5f, kRowsY = 125.0f, kRowsBottom = 205.5f, kListRowStep = 8.8f;
     constexpr float kCharRowsY = 133.0f, kCharChipY = 121.0f;  // the Character page: its list, and the Details chip on the experience line
+    constexpr float kCharRowsYBattle = 101.0f;                   // the Character page after a battle (no attributes row): its list
 
     int inventory_tab_of(uint32_t type) {
         switch (type) {
@@ -10901,23 +10902,31 @@ gpr draw_attribute_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleS
 }
 
 // The Stats page after a battle (the first page of the Train screen: the attributes are trained here, A on the one the game's list has the
-// cursor on): the same plates as the Character page's, a title of the port's, the experience as a short ledger. Up and down, A and the page
-// turns are the game's own; the list under it is not drawn (aidyn_hide_list).
+// cursor on): a title of the port's, the six attributes as a column (#84: a row read left to right, chosen with Up and Down, misled), the
+// chosen one on the lists' violet wash, what it costs, and the experience as a short ledger. Up and down, A and the page turns are the
+// game's own; the list under it is not drawn (aidyn_hide_list).
 gpr stats_page_after_battle(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o, gpr lists) {
     const int alpha = o.alpha;
     const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
     auto X = [&](float tx) { return (o.x + tx * o.sx) / hs; };
     auto Y = [&](float ty) { return (o.y + ty * o.sy) / vs; };
+    // (a row's top at a whole unit, as the lists' rows: the wash and the words keep the same places in every row)
+    auto snap_row = [&](float y) { return (std::round(Y(y)) * vs - o.y) / o.sy; };
     const gpr stat_menu = MEM_W(0xA0, lists);
     const gpr scroll = heap_pointer(stat_menu) ? MEM_W(0x80, stat_menu) : 0;
     const gpr sub = heap_pointer(scroll) ? MEM_W(0x40, scroll) : 0;
     if (!heap_pointer(sub)) return g;
     const uint32_t hl = MEM_HU(0x1E, sub);
-    chr_ui.strip = true;  // (the strip's chosen attribute follows the game's cursor)
-    chr_ui.stat = std::min<int>((int)hl, 5);
-    chr_ui.confirm = -1;
-    chr_ui.msg_frames = 0;
-    {  // the title
+    const gpr rows = MEM_W(0x18, sub);
+    const uint32_t count = std::min<uint32_t>(MEM_HU(0x20, sub), 6);
+    const gpr party = MEM_W(0, (gpr)(int32_t)0x800D9684);
+    const uint32_t who = MEM_BU(0x91, lists);
+    const gpr sheet = heap_pointer(party) && who < 4 ? MEM_W(4 * who, party) : 0;
+    const gpr exp = heap_pointer(sheet) ? MEM_W(0x14, sheet) : 0, stats = heap_pointer(sheet) ? MEM_W(0x18, sheet) : 0;
+    const uint32_t brown = 0x7B5560, ink = 0x825050, hot = 0x4B3174;
+    constexpr float kTop = 99.0f, kStep = 10.0f;  // the column's first row (under the title) and its rows' spacing
+    const float cost_y = kTop + 6.0f * kStep + 2.0f, rule_y = cost_y + 8.5f, ledger_y = rule_y + 6.0f;
+    {  // the title, the chosen row's wash, and the rule between the column and the ledger
         const int title_l = branding_index("att_title_l"), title_r = branding_index("att_title_r");
         g = prompt_state(rdram, g, alpha);
         if (title_l >= 0 && title_r >= 0) {
@@ -10926,28 +10935,46 @@ gpr stats_page_after_battle(uint8_t* rdram, recomp_context* ctx, gpr g, const Ti
             g = page_pic(rdram, g, o, title_l, x0, 77.0f, x0 + il.w, 77.0f + (float)il.h);
             g = page_pic(rdram, g, o, title_r, x0 + il.w, 77.0f, x0 + w, 77.0f + (float)il.h);
         }
-        const int rule = branding_index("mt_rule");
-        g = page_pic(rdram, g, o, rule, 163.0f, 129.6f, 294.0f, 131.2f);
+        if (hl < count) {
+            const float y = snap_row(kTop + (float)hl * kStep);
+            g = page_pic(rdram, g, o, branding_index("mc_hl"), kListX0, y - 0.5f, kListX1, y + 8.5f);
+        }
+        g = page_pic(rdram, g, o, branding_index("mt_rule"), 163.0f, rule_y, 294.0f, rule_y + 1.6f);
         g = ctl_state(rdram, ctx, g);
     }
-    g = character_strip(rdram, ctx, g, o, alpha, 1.0f);
-    chr_ui.strip = false;  // (only for the drawing: the Character page's own strip keeps the D-pad's left and right while it is chosen)
+    static const char* const names[] = { "Intelligence", "Willpower", "Dexterity", "Endurance", "Strength", "Stamina" };
+    constexpr float kRowScale = 0.58f, kRowDy = 1.2f;  // (the lists' rows: name and number share a size, so a baseline)
+    for (uint32_t i = 0; heap_pointer(rows) && i < count; i++) {
+        const gpr row = MEM_W(4 * i, rows);
+        if (!heap_pointer(row)) continue;
+        const gpr value = MEM_W(0x84, row), diff = MEM_W(0x88, row);
+        const int v = heap_pointer(value) ? (int)(int16_t)MEM_HU(0x5E, value) : 0;
+        const int d = heap_pointer(diff) ? (int)(int16_t)MEM_HU(0x5E, diff) : 0;
+        const bool sel = i == hl;
+        const float y = snap_row(kTop + (float)i * kStep);
+        g = ctl_text(rdram, ctx, g, names[i], X(kListX0 + 8.0f), Y(y + kRowDy), kRowScale, sel ? hot : brown, alpha);
+        g = ctl_text(rdram, ctx, g, std::to_string(v), X(kListX1 - 42.0f), Y(y + kRowDy), kRowScale, sel ? hot : ink, alpha, true);
+        if (d != 0) g = ctl_text(rdram, ctx, g, "(" + std::string(d > 0 ? "+" : "") + std::to_string(d) + ")", X(kListX1 - 26.0f), Y(y + kRowDy), 0.5f, d > 0 ? 0x2F6B3A : 0x8E2323, alpha, true);
+    }
+    // what the chosen attribute's next point costs (A trains it: the game's own, with its question)
+    if (hl < count && heap_pointer(stats)) {
+        const bool capped = (call_game(rdram, ctx, func_8007B5A4, (uint32_t)stats, hl) & 0xFF) != 0;
+        const int32_t price = (int32_t)call_game(rdram, ctx, get_stat_train_price, (uint32_t)stats, hl);
+        const std::string a_key = aidyn::input::keyboard_last() ? keys_of(aidyn::controls::kA, false) : pad_name("A");
+        const std::string line = capped ? std::string(names[hl]) + " is as high as it goes" : a_key + ": train for " + std::to_string(price) + " XP";
+        g = ctl_text(rdram, ctx, g, line, X(164.0f), Y(cost_y), 0.5f, capped ? brown : ink, alpha);
+    }
     // the experience: what is to spend, the total, and what the next level asks
-    const gpr party = MEM_W(0, (gpr)(int32_t)0x800D9684);
-    const uint32_t who = MEM_BU(0x91, lists);
-    const gpr sheet = heap_pointer(party) && who < 4 ? MEM_W(4 * who, party) : 0;
-    const gpr exp = heap_pointer(sheet) ? MEM_W(0x14, sheet) : 0;
-    const uint32_t brown = 0x7B5560, ink = 0x825050;
     const std::string total = text_widget_string(rdram, MEM_W(0x98, stat_menu)), next = text_widget_string(rdram, MEM_W(0x9C, stat_menu));
     struct Line { const char* label; std::string value; };
     const Line lines[] = { { "XP to spend", heap_pointer(exp) ? std::to_string((int32_t)MEM_W(8, exp)) : std::string() },
                            { "Total XP", total }, { "Next level at", next } };
-    float y = 140.0f;
+    float y = ledger_y;
     for (const Line& l : lines) {
         if (l.value.empty()) continue;
         g = ctl_text(rdram, ctx, g, l.label, X(164.0f), Y(y), 0.5f, brown, alpha);
         g = ctl_text(rdram, ctx, g, l.value, X(293.0f), Y(y), 0.5f, ink, alpha, true);
-        y += 9.5f;
+        y += 9.0f;
     }
     // where the D-pad goes (Attributes, Character, Spells turn in that order)
     g = ctl_text(rdram, ctx, g, "Spells", X(228.0f), Y(208.4f), 0.45f, brown, alpha);
@@ -10963,7 +10990,10 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
     // left out of the pause menu's pages: aidyn_doll_toggle), so its list starts lower and its Details chip sits on the experience line.
     const bool tr = trainer != 0;  // a trainer: spells and skills as two tabs; its rows are the trainer's, costs in XP
     const bool chr = kind == 2 && !tr;
-    const float rows_y = chr ? kCharRowsY : kRowsY, chip_y = chr ? kCharChipY : kChipY;
+    // The attributes row and its experience line: not after a battle (#84), where the Attributes page before this one has them; there the
+    // list starts under the title.
+    const bool chr_row = chr && !post_battle_ui;
+    const float rows_y = chr_row ? kCharRowsY : chr ? kCharRowsYBattle : kRowsY, chip_y = chr_row ? kCharChipY : kChipY;
     const int tab_count = tr ? 2 : kind == 0 ? kInventoryTabs : kind == 1 ? kSpellTabs : chr ? 1 : kSkillTabs;
     const int alpha = o.alpha;
     const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
@@ -11018,7 +11048,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
     }
     auto& settings = aidyn::settings::graphics_rw();
     uint32_t list_keys = keys;  // what moves the list's cursor (the attributes row takes Down, and Up onto it)
-    if (chr) {
+    if (chr_row) {
         chr_ui.msg_frames = std::max(0, chr_ui.msg_frames - 1);
         if (chr_ui.strip) {
             list_keys &= ~(0x0800u | 0x0400u);
@@ -11147,7 +11177,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
     if (pos < 0 && first_row >= 0) move_cursor(first_row);
     if (pos >= 0) {
         int want = pos;
-        if ((list_keys & 0x0800) && chr && pos == first_row) {  // Up from the first row: onto the attributes
+        if ((list_keys & 0x0800) && chr_row && pos == first_row) {  // Up from the first row: onto the attributes
             chr_ui.strip = true;
             chr_ui.confirm = -1;
             rc_sound(rdram, ctx, 0x73B, 30);
@@ -11206,13 +11236,13 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
             to_page(mx, my, &tx, &ty);
             static const bool log = std::getenv("AIDYN_LIST_LOG") != nullptr;
             if (log) fprintf(stderr, "list pointer: units %.1f,%.1f -> page %.1f,%.1f (origin %.1f,%.1f scale %.2f,%.2f hs %.2f vs %.2f)\n", mx, my, tx, ty, o.x, o.y, o.sx, o.sy, hs, vs);
-            if (chr && tx >= kListX0 + 1.0f && tx < kListX1 && ty >= 98.6f && ty < 119.0f) {  // over the attributes: the row, and that attribute (a click is A)
+            if (chr_row && tx >= kListX0 + 1.0f && tx < kListX1 && ty >= 98.6f && ty < 119.0f) {  // over the attributes: the row, and that attribute (a click is A)
                 const int st = std::clamp((int)((tx - 161.0f) / ((296.0f - 161.0f) / 6.0f)), 0, 5);
                 if (!chr_ui.strip || chr_ui.stat != st) { chr_ui.strip = true; chr_ui.stat = st; chr_ui.confirm = -1; rc_sound(rdram, ctx, 0x73B, 30); }
             }
             if (tx >= kListX0 && tx <= kListX1 && ty >= rows_y && ty < rows_y + visible * kListRowStep) {
                 const int i = ui.top + (int)((ty - rows_y) / kListRowStep);
-                if (chr && chr_ui.strip) { chr_ui.strip = false; chr_ui.confirm = -1; }
+                if (chr_row && chr_ui.strip) { chr_ui.strip = false; chr_ui.confirm = -1; }
                 if (i >= 0 && i < (int)view.size() && !view[i].heading && i != pos) { move_cursor(i); rc_sound(rdram, ctx, 0x73B, 30); }
                 hover_moved_over_rows[kind] = true;
             }
@@ -11267,7 +11297,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
             const float y = rows_y + (i - ui.top) * kListRowStep;
             zone(kListX0, y, kListX1, y + kListRowStep);
         }
-        if (chr) zone(kListX0 + 1.0f, 98.6f, kListX1, 119.0f);
+        if (chr_row) zone(kListX0 + 1.0f, 98.6f, kListX1, 119.0f);
         aidyn::controls::set_click_zones(zones, n);
     }
 
@@ -11308,7 +11338,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
         const float x = tabs_x + t * (tab_w + tab_gap);
         g = pic(g, wide ? branding_index(t == ui.tab ? "mc_tabw_on" : "mc_tabw_off") : (t == ui.tab ? tab_on : tab_off), x, kTabsY, x + tab_w, kTabsY + (t == ui.tab ? 14.0f : 13.0f));
     }
-    g = pic(g, rule, kListX0 + 2.0f, chr ? kCharRowsY - 3.2f : kTabsY + 13.0f, kListX1, (chr ? kCharRowsY - 3.2f : kTabsY + 13.0f) + 1.6f);
+    if (!chr || chr_row) g = pic(g, rule, kListX0 + 2.0f, chr ? kCharRowsY - 3.2f : kTabsY + 13.0f, kListX1, (chr ? kCharRowsY - 3.2f : kTabsY + 13.0f) + 1.6f);  // (after a battle the title's own line is above the list)
     if (!chr) {
         const int lb = title_image("prompt_lb"), rb = title_image("prompt_rb");
         if (lb >= 0) g = draw_rgba16(rdram, g, (size_t)lb, PX(kListX0 + 0.5f), PY(kTabsY + 3.0f), o.sx * 0.8f, o.sy * 0.8f);
@@ -11361,7 +11391,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
         g = pic(g, branding_index("mc_thumb_b"), bar_x, thumb_y + thumb_h - 1.0f, bar_x + 3.0f, thumb_y + thumb_h);
     }
 
-    chr_ui.keys = chr && chr_ui.strip ? (0x0200u | 0x0100u | 0x8000u | (chr_ui.confirm >= 0 ? 0x4000u : 0u)) : 0u;
+    chr_ui.keys = chr_row && chr_ui.strip ? (0x0200u | 0x0100u | 0x8000u | (chr_ui.confirm >= 0 ? 0x4000u : 0u)) : 0u;
     // ---- words and icons ----
     g = ctl_state(rdram, ctx, g);
     const uint32_t ink = 0x825050, dim = 0x9A7A80, hot = 0x4B3174, brown = 0x7B5560;
@@ -11397,7 +11427,7 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
         }
         g = ctl_state(rdram, ctx, g);
     }
-    if (chr) g = character_strip(rdram, ctx, g, o, alpha, yk);
+    if (chr_row) g = character_strip(rdram, ctx, g, o, alpha, yk);
     {  // where the D-pad goes: the page to the left and to the right (the pages turn Inventory, Spells, Character; right is the previous index)
         static const char* const pages[3] = { "Inventory", "Spells", "Character" };
         // (no arrows: the game's font draws < and > as a skull and a heart)
