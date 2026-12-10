@@ -2293,13 +2293,39 @@ extern "C" void aidyn_message_box_end(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// The compass's east and west (#83, the original game's): Compass::Draw puts N at (-x, z) from the ring's middle for a
+// camera looking along (x, z), S opposite, and E at (z, x), W at (-z, -x): E a quarter turn anticlockwise from N on the
+// screen, a mirror image. The world's +x is east and +z south (the overworld's cells: past +x the next cell to the right
+// on the map, past +z the one below), so N and S are right and E and W swapped. Each letter's place and brightness go
+// together, so the pictures are swapped while it draws (gCompass: E +0x10, W +0x14) and put back after.
+namespace {
+    constexpr gpr kCompassPtr = (gpr)(int32_t)0x800DB160;  // gCompass
+    gpr compass_swapped = 0;
+    void compass_swap_ew(uint8_t* rdram, gpr compass) {
+        const int32_t e = MEM_W(0x10, compass);
+        MEM_W(0x10, compass) = MEM_W(0x14, compass);
+        MEM_W(0x14, compass) = e;
+    }
+}
+
 extern "C" void aidyn_hud_begin(uint8_t* rdram, recomp_context* ctx, int right) {
+    if (right != 0 && compass_swapped == 0) {  // (Compass::Draw's entry; the dial's is right 0)
+        const gpr compass = MEM_W(0, kCompassPtr);
+        if (heap_pointer(compass)) {
+            compass_swap_ew(rdram, compass);
+            compass_swapped = compass;
+        }
+    }
     if (hud_wide()) {
         ctx->r4 = hud_begin(rdram, ctx->r4, right != 0);
     }
 }
 
 extern "C" void aidyn_hud_end(uint8_t* rdram, recomp_context* ctx) {
+    if (compass_swapped != 0) {  // (the dial's end too: nothing swapped then)
+        if (heap_pointer(compass_swapped)) compass_swap_ew(rdram, compass_swapped);
+        compass_swapped = 0;
+    }
     if (hud_wide()) {
         ctx->r2 = hud_end(rdram, ctx->r2);
     }
@@ -3656,6 +3682,34 @@ extern "C" void aidyn_world_map_tick(uint8_t* rdram, recomp_context* ctx) {
                std::string(bytes.begin(), bytes.end()).find("MapPieces") != std::string::npos;
     }();
     const gpr map = ctx->r4;
+    // Where you are (#83): the game puts the marker (+0x88, a 9x9 star) at the overworld cell's own place only
+    // (WidgetMenuWorldMap::Init: x 35 + (mapShort1 - 1) * 6.15, y 29 + (mapShort2 - 4) * 6.68), so it jumps a cell
+    // at a time and shows the same spot wherever you are in it. It is moved here by the party's place in the cell
+    // (the player's position over mapCellSize: x and z run from 0 to the cell's size in it, ZoneEngine's cell change), at most half a cell either side
+    // of the game's, so it stays inside the cell the game shows. The world's +x is the map's right and +z its down.
+    if (heap_pointer(map) && heap_pointer(MEM_W(0x88, map))) {
+        const gpr marker = MEM_W(0x88, map);
+        const int c1 = MEM_H(0, (gpr)(int32_t)0x800D83FA), c2 = MEM_H(0, (gpr)(int32_t)0x800D83FC);  // mapShort1, mapShort2
+        const float cw = read_f32(rdram, (gpr)(int32_t)0x800D8404), ch = read_f32(rdram, (gpr)(int32_t)0x800D8408);  // mapCellSize
+        const gpr player = MEM_W(0, (gpr)(int32_t)0x800D8130);  // gGlobals.playerCharStruct.playerDat: its collision.pos +0x68
+        const float px = heap_pointer(player) ? read_f32(rdram, player + 0x68) : 0.0f, pz = heap_pointer(player) ? read_f32(rdram, player + 0x70) : 0.0f;
+        if (heap_pointer(player) && cw > 1.0f && ch > 1.0f) {
+            const float fx = std::clamp(px / cw, 0.0f, 1.0f), fz = std::clamp(pz / ch, 0.0f, 1.0f);
+            const float x = 35.0f + ((float)(c1 - 1) + fx - 0.5f) * 6.15f, y = 29.0f + ((float)(c2 - 4) + fz - 0.5f) * 6.68f;
+            static const bool log = std::getenv("AIDYN_MAP_LOG") != nullptr;
+            static int last_x = -1, last_y = -1;
+            const int ix = (int)std::lround(x), iy = (int)std::lround(y);
+            if (log && (ix != last_x || iy != last_y)) {
+                fprintf(stdout, "Map marker: cell %d,%d (game's %d,%d), in it %.0f,%.0f of %.0f,%.0f -> %d,%d; camera looks %.2f,%.2f\n", c1, c2,
+                        (int)MEM_H(0x60, marker), (int)MEM_H(0x62, marker), px, pz, cw, ch, ix, iy,
+                        read_f32(rdram, (gpr)(int32_t)0x800D82CC), read_f32(rdram, (gpr)(int32_t)0x800D82D0));
+                last_x = ix;
+                last_y = iy;
+            }
+            MEM_H(0x60, marker) = (int16_t)ix;
+            MEM_H(0x62, marker) = (int16_t)iy;
+        }
+    }
     const gpr pieces = heap_pointer(map) ? MEM_W(0x8C, map) : 0;
     if (!heap_pointer(pieces)) {
         return;
