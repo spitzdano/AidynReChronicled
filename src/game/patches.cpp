@@ -3874,8 +3874,10 @@ extern "C" void aidyn_combat_menu_made(gpr menu, int items) {
 // Combat_RenderCVertMenu's entry: the held menu is drawn this frame. Its own place says nothing (0 by 0): the box
 // is the menu's nine frame pieces (WidgetChoiceDia: WidgetBorg8 pointers +0x80..+0xA0, each placed on screen), their
 // union; failing those, its scroll list (+0x7C: posX +0x60, posY +0x62, boundX1 +0x66, boundY1 +0x6A).
+extern gpr combat_menu_last;  // "Pop-ups in the parchment style": the held menu, kept while it fades out
 extern "C" void aidyn_combat_menu_drawn(uint8_t* rdram) {
     const gpr menu = MEM_W(0, (gpr)(int32_t)0x800E3170);
+    if (heap_pointer(menu)) combat_menu_last = menu;
     if (menu == 0 || menu != combat_menu) {
         return;
     }
@@ -14546,10 +14548,25 @@ namespace {
 }
 
 // A widget of the menu held open in a fight with X or Y (gCombatCVertMenu, a WidgetChoiceDia: its box pieces, list and rows are its
-// descendants): it keeps the game's own dark look, with the port's hints under it, not the parchment pop-up's.
+// descendants): it keeps the game's own dark look, with the port's hints under it, not the parchment pop-up's. When X or Y is let go,
+// Combat_CloseCVertMenu forgets the menu (gCombatCVertMenu 0) and leaves it to fade out in the widget handler; it is still the combat
+// menu until it has left the handler (combat_menu_last), else its last frames flashed as a parchment pop-up.
+gpr combat_menu_last = 0;
 namespace {
+    bool in_widget_handler(uint8_t* rdram, gpr target) {
+        const gpr handler = MEM_W(0, (gpr)(int32_t)0x800D9690);  // gGlobals.widgetHandler: head +0, each widget's siblingR +0x4C
+        gpr w = heap_pointer(handler) ? MEM_W(0, handler) : 0;
+        for (int n = 0; n < 64 && heap_pointer(w); n++, w = MEM_W(0x4C, w)) {
+            if (w == target) return true;
+        }
+        return false;
+    }
+
     bool in_combat_menu(uint8_t* rdram, gpr w) {
-        const gpr menu = MEM_W(0, (gpr)(int32_t)0x800E3170);
+        const gpr held = MEM_W(0, (gpr)(int32_t)0x800E3170);
+        if (heap_pointer(held)) combat_menu_last = held;
+        else if (combat_menu_last != 0 && !in_widget_handler(rdram, combat_menu_last)) combat_menu_last = 0;
+        const gpr menu = heap_pointer(held) ? held : combat_menu_last;
         if (!heap_pointer(menu)) return false;
         for (int depth = 0; depth < 8 && heap_pointer(w); depth++) {
             if (w == menu) return true;
