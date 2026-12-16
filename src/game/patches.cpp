@@ -2824,7 +2824,9 @@ namespace {
 // across the bottom of the picture, HP (the game's own colour for it, getHPColor) and a thin blue stamina bar under it,
 // on a dark backing. HP is Entity::getHPCurrent / getHPMax (Endurance, Stamina and the level stat together); stamina
 // CharStats::getModded(STAT_STAM) of its most, Base[STAT_STAM] (the stats' byte 5; checked: 25 of 30, 6 of 20). The
-// game's own bars (CombatDrawHealthbar) aren't drawn while the frames show (aidyn_combat_bars_hidden).
+// game's own bars (CombatDrawHealthbar) aren't drawn while the frames show (aidyn_combat_bars_hidden). As the game's own,
+// only for a fighter still in the fight (#85): the CombatPortrait's state (+0x0B) 2 (the party's) or 3 (an enemy's);
+// draw_crossbones_2 makes it 1 or 4 when the fighter dies or flees (the crossbones), 0 is a reinforcement not yet in, 5 a spare.
 extern "C" void Entity__getHPCurrent(uint8_t* rdram, recomp_context* ctx);
 extern "C" void Entity__getHPMax(uint8_t* rdram, recomp_context* ctx);
 extern "C" void getHPColor(uint8_t* rdram, recomp_context* ctx);
@@ -3054,13 +3056,17 @@ extern "C" void aidyn_combat_widget_end(uint8_t* rdram, recomp_context* ctx) {
         for (int i = 0; i < MEM_BU(0, kCombatPortraitCount); i++) {
             const gpr p = portraits + i * 0x18;
             if (MEM_W(0, p) == widget) {
+                // Dead or fled (crossbones) keeps its frame but no bars, zZ or flash (CombatDrawHealthbar and FUN_80090634 skip
+                // all but 2 and 3); its cEntIndex stays set, and a reinforcement put in that place takes the same index.
+                const uint8_t slot_state = MEM_BU(0x0B, p);
+                const bool in_fight = slot_state == 2 || slot_state == 3;
                 if (redesigned_card() && MEM_HU(0x74, widget) != 0 && heap_pointer(MEM_W(0x6C, widget))) {  // (a spare slot has no picture)
                     gpr g = column_frame(rdram, ctx->r2, widget, p);
-                    g = column_bars(rdram, ctx, g, widget, p);
+                    if (in_fight) g = column_bars(rdram, ctx, g, widget, p);
                     ctx->r2 = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6,
                                                       MEM_HU(kHres1, (gpr)gGfxManager), MEM_HU(kVres1, (gpr)gGfxManager));
                 }
-                if (combat_targeted(rdram, combat, MEM_BU(0x0A, p))) {  // cEntIndex
+                if (in_fight && combat_targeted(rdram, combat, MEM_BU(0x0A, p))) {  // cEntIndex
                     const float x = (int16_t)MEM_HU(kWidgetPosX, widget), y = (int16_t)MEM_HU(kWidgetPosX + 2, widget);
                     const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
                     gpr g = target_flash(rdram, ctx->r2, x, y, x + MEM_HU(0x74, widget), y + MEM_HU(0x72, widget), hs, vs);
@@ -6139,11 +6145,79 @@ gpr draw_combat_log(uint8_t* rdram, recomp_context* ctx, gpr g, float card_top, 
 // (gPartyPicker, 0x800DE9F0, of gGlobals.party's Members); the lines follow the Gold text's place and fade (+0x80).
 // They are clipped like the page's own text (Font::PrintWrapperA with the bounds WidgetHealthGold::Render was given),
 // so they close with the scroll instead of staying on the screen as it rolls up.
+// The Gold text (WidgetClipText at x 223, y 69, scale 1) shares its line with VIG: past 29 units wide (five wide
+// digits, any six: issue #85) it ran into the labels at x + 32. aidyn_hp_parts_begin measures it each frame (it
+// changes while the page is open: a sale, a trainer, !bingo) in the letters in use (the HD widths or the original
+// ones, as the face has them); one that doesn't fit is written by aidyn_hp_parts_end instead, narrower and a little
+// shorter on the same baseline, letter by letter in whole units as the lines beside it, and the game's own is skipped
+// (aidyn_popup_text, at WidgetClipText::Render's entry).
 extern "C" void CharStats__getBase(uint8_t* rdram, recomp_context* ctx);
 extern "C" void Font__PrintWrapperA(uint8_t* rdram, recomp_context* ctx);
 namespace {
     gpr hp_parts_widget = 0;
     uint32_t hp_parts_clip[4] = { 0, 0, 320, 240 };  // x0, y0, x1, y1
+    constexpr float kGoldRoom = 29.0f;   // units from the Gold text's x: 3 short of the labels (x + 32)
+    constexpr float kGoldNarrowest = 0.45f;
+    gpr hp_gold_fit = 0;                 // the Gold text written by the port this frame (its game draw skipped)
+    std::string hp_gold_text;
+    float hp_gold_sx = 1.0f;
+
+    // The Gold text's width in the main face, and the narrowing that keeps it within kGoldRoom (1: it fits as it is).
+    void hp_gold_measure(uint8_t* rdram, recomp_context* ctx, gpr gold) {
+        hp_gold_fit = 0;
+        const gpr font = MEM_W(0, kFontPtr);
+        const gpr sub = MEM_W(0x40, gold), str = heap_pointer(sub) ? MEM_W(0, sub) : 0;  // its substruct: str +0
+        if (!heap_pointer(font) || !heap_pointer(str)) return;
+        std::string text;
+        for (int i = 0; i < 12; i++) {  // "%ld" of the party's gold (10 at most)
+            const char c = (char)MEM_BU(i, str);
+            if (c < '!' || c > '~') break;
+            text += c;
+        }
+        if (text.empty()) return;
+        const FontState st = font_save(rdram, font);
+        call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+        std::vector<float> w;
+        float natural = 0.0f;  // the game's own: each letter its whole width
+        for (char c : text) {
+            w.push_back(letter_width(rdram, ctx, font, c));
+            natural += w.back();
+        }
+        font_restore(rdram, font, st);
+        if (natural <= kGoldRoom) return;
+        const auto extent = [&](float s) {  // letter_advance's whole units, the last letter its own width
+            float e = w.back() * s;
+            for (size_t i = 0; i + 1 < w.size(); i++) e += std::max(1.0f, std::round(w[i] * s + kTracking));
+            return e;
+        };
+        float s = 1.0f;
+        while (s > kGoldNarrowest && extent(s) > kGoldRoom) s -= 0.01f;
+        hp_gold_text = text;
+        hp_gold_sx = s;
+        hp_gold_fit = gold;
+    }
+
+    // The narrowed Gold text at its own place, colour and fade, through the page's clip. 8 texels: a digit's height.
+    gpr hp_gold_draw(uint8_t* rdram, recomp_context* ctx, gpr font, gpr gold, gpr g) {
+        const float sx = hp_gold_sx, sy = std::min(1.0f, sx + 0.2f);
+        const int y = (int16_t)MEM_HU(kWidgetPosX + 2, gold) + (int)std::lround(8.0f * (1.0f - sy));
+        float x = (int16_t)MEM_HU(kWidgetPosX, gold);
+        const FontState st = font_save(rdram, font);
+        call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+        MEM_W(0x1C, font) = MEM_W(0x58, gold);  // its col: COLOR_RED1, its alpha the page's fade (as the lines below)
+        for (char c : hp_gold_text) {
+            put_text(rdram, std::string(1, c));
+            MEM_W(0, kLogGfx) = (int32_t)g;
+            call_game_stack(rdram, ctx, Font__PrintWrapperA, (uint32_t)font, (uint32_t)kLogGfx, (uint32_t)kLogText,
+                            (uint32_t)(int)x,
+                            { (uint32_t)y, hp_parts_clip[0], hp_parts_clip[1], hp_parts_clip[2], hp_parts_clip[3],
+                              f32_bits(sx), f32_bits(sy) });
+            g = (gpr)(int32_t)MEM_W(0, kLogGfx);
+            x += letter_advance(rdram, ctx, font, c, sx);
+        }
+        font_restore(rdram, font, st);
+        return g;
+    }
 }
 
 // The rope (the HP bar, HPBar +0x8C) 3 units higher than the game puts it (y 27 to 37): the redrawn page keeps a faint
@@ -6162,14 +6236,18 @@ extern "C" void aidyn_hp_parts_begin(uint8_t* rdram, recomp_context* ctx) {
         MEM_H(0x68, bar) = y;          // boundY0
         MEM_H(0x6A, bar) = y + 10;     // boundY1
     }
+    hp_gold_fit = 0;
+    if (heap_pointer(gold)) hp_gold_measure(rdram, ctx, gold);
 }
 
 extern "C" gpr aidyn_hp_parts_end(uint8_t* rdram, recomp_context* ctx, gpr g) {
-    const gpr widget = hp_parts_widget;
+    const gpr widget = hp_parts_widget, gold_fit = hp_gold_fit;
     hp_parts_widget = 0;
+    hp_gold_fit = 0;
     const gpr font = MEM_W(0, kFontPtr);
     if (!heap_pointer(widget) || !heap_pointer(font)) return g;
     const gpr gold = MEM_W(0x80, widget);
+    if (gold_fit != 0 && gold_fit == gold && MEM_BU(0x5B, gold) != 0) g = hp_gold_draw(rdram, ctx, font, gold, g);
     const gpr party = MEM_W(0, (gpr)(int32_t)0x800D9684);
     const uint32_t picker = MEM_BU(0, (gpr)(int32_t)0x800DE9F0);
     if (!heap_pointer(gold) || !heap_pointer(party) || picker >= 4) return g;
@@ -6479,7 +6557,9 @@ gpr draw_spell_info(uint8_t* rdram, recomp_context* ctx, gpr g) {
         auto flush_word = [&] {
             if (word.empty()) return;
             const std::string tried = line.empty() ? word : line + " " + word;
-            if (!line.empty() && text_width(rdram, ctx, font, tried) * (kScale / kLogScale) > width) {
+            float tried_w = 0.0f;  // as print_text draws it: each letter's advance at kScale (the log's widths scaled up came out short)
+            for (char ch : tried) tried_w += letter_advance(rdram, ctx, font, ch, kScale);
+            if (!line.empty() && tried_w > width) {
                 spell_lines.push_back(line);
                 line = word;
             } else {
@@ -6561,7 +6641,8 @@ gpr draw_spell_info(uint8_t* rdram, recomp_context* ctx, gpr g) {
     const float lines_h = spell_lines.size() * kLine + footer_h;
     const float x0 = right ? right_x
                            : std::clamp(box.x + box.w / 2.0f - width / 2.0f, 4.0f - shift, 316.0f + shift - width);
-    const float y0 = right ? box.y + std::max(0.0f, (box.h - lines_h) / 2.0f)
+    // (right of the menu: moved up if a long text would run off the foot of the screen)
+    const float y0 = right ? std::max(kBarBottom, std::min(box.y + std::max(0.0f, (box.h - lines_h) / 2.0f), 236.0f - lines_h))
                            : std::max(kBarBottom, box.y - 3.0f - lines_h);
     g = hud_begin(rdram, g, false);
     g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
@@ -9468,6 +9549,17 @@ namespace {
         return g;
     }
 
+    // Text's width as ctl_text draws it: in the main face, whichever face the font is on now.
+    float main_width(uint8_t* rdram, recomp_context* ctx, const std::string& text, float scale) {
+        const gpr font = MEM_W(0, kFontPtr);
+        if (!heap_pointer(font) || text.empty()) return 0.0f;
+        const FontState st = font_save(rdram, font);
+        call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+        const float w = ctl_width(rdram, ctx, font, text, scale);
+        font_restore(rdram, font, st);
+        return w;
+    }
+
     gpr ctl_state(uint8_t* rdram, recomp_context* ctx, gpr g) {
         return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
                                        MEM_HU(kVres1, (gpr)gGfxManager));
@@ -9811,6 +9903,17 @@ namespace {
         std::vector<std::string> out;
         const gpr font = MEM_W(0, kFontPtr);
         if (!heap_pointer(font)) return out;
+        // The same text wraps the same way while the letters' widths stay (HD or the game's own, apply_font_widths): the pages that try
+        // several sizes each frame (#85: the Bestiary, the cards) ask again and again, and each letter measured is a call into the game.
+        static std::map<std::string, std::vector<std::string>> wrapped;
+        char head[48];
+        std::snprintf(head, sizeof head, "%d|%.3f|%.3f|", (hd_text() && aidyn::settings::graphics().textures) ? 1 : 0, width, scale);
+        const std::string key = head + text;
+        if (const auto it = wrapped.find(key); it != wrapped.end()) return it->second;
+        if (wrapped.size() > 1024) wrapped.clear();
+        // measured in the main face, the one ctl_text draws in (the font can be on the slim face now, whose letters are narrower)
+        const FontState st = font_save(rdram, font);
+        call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
         std::istringstream in(ascii_only(text));
         std::string para;
         while (std::getline(in, para)) {
@@ -9829,7 +9932,9 @@ namespace {
             }
             if (!line.empty()) out.push_back(line);
         }
+        font_restore(rdram, font, st);
         while (!out.empty() && out.back().empty()) out.pop_back();
+        wrapped[key] = out;
         return out;
     }
 
@@ -10078,6 +10183,8 @@ gpr title_updates_page(uint8_t* rdram, recomp_context* ctx, gpr g) {
 // continues with reqStr +0x17, SkillMod* +0x18, weaponType +0x24, hit +0x25, damage +0x26; an ArmorInstance with SkillMod
 // +0x18, DEF +0x24, Protect +0x25, dex +0x26, stealth +0x27; a GearInstance with damage +0x14, Protection +0x15, STR +0x16,
 // INT +0x17, skillMod +0x18) and who wears it as userIndex +0x81 (0xFF: nobody). The card is drawn over the doll, opaque.
+// (A carried item's row holds the pack's Inventory_item, not a GearInstance: an ItemInstance, then its s32 quantity at +0x14 and the
+// next slot at +0x18. Gear's numbers are therefore read from the item database for worn and carried alike: gear_effects, #85.)
 namespace {
     std::string game_string(uint8_t* rdram, gpr p, size_t max = 60) {
         std::string out;
@@ -10267,6 +10374,124 @@ namespace {
         const std::string text = heap_pointer(table) ? game_string(rdram, MEM_W(4 * index, table)) : "";
         return text.empty() ? fallback : text;
     }
+
+    // Gear (#85): helmets, cloaks, gloves, rings, wands, belts, boots and amulets. The game's own details popup (WidgetInvShop::CDownFunc)
+    // builds every one of them alike from the item database (make_temp_item -> GearInstance), worn or carried, amulets too, and lists
+    // INT and STR needed, damage, protection, the stat change, the skill change, its magic, its spell and a resistance. The row's own
+    // instance is a GearInstance only while it is worn (CharSheet pItemList); a carried one is the pack's Inventory_item, whose +0x14 / +0x15
+    // are its quantity's high bytes and +0x18 the next slot: read as gear, a carried Lunar Ring had no protection and a Witch Ring no
+    // Wizard. So the fixed numbers come from the database for both: gItemDBp 0x800E2980 (total +0, Gear_RAM* +0x18, 0x30 bytes each):
+    // ID +0, damage +0x1A, protection +0x1B, STR needed +0x1C, INT needed +0x1D, skill +0x23 (255 none), its change +0x24, magic +0x28
+    // (a spell database index, 255 none), resisted element +0x2A (0 none), factor (float) +0x2C: the game shows (1 - factor) x 100.
+    // The stat change (statMod +0xC) and the spell with its charges (spellCharge +0x10) are the instance's, as the game's popup takes them.
+    bool is_gear(uint32_t type) { return (type >= 9 && type <= 15) || type == 19; }
+
+    gpr gear_entry(uint8_t* rdram, uint32_t id) {
+        const gpr db = MEM_W(0, (gpr)(int32_t)0x800E2980);
+        if (!heap_pointer(db)) return 0;
+        const gpr gear = MEM_W(0x18, db);
+        if (!heap_pointer(gear)) return 0;
+        const uint32_t total = MEM_BU(0, db);
+        for (uint32_t i = 0; i < total; i++) {
+            if (MEM_HU(0x30 * i, gear) == id) return gear + 0x30 * i;
+        }
+        return 0;
+    }
+
+    // A spell's name by its index in the spell database (gSpellDBp 0x800E2B30: total +0, SpellRAM* +0x10, 0x26 bytes each, name +2).
+    std::string spell_db_name(uint8_t* rdram, uint32_t index) {
+        const gpr db = MEM_W(0, (gpr)(int32_t)0x800E2B30);
+        if (!heap_pointer(db) || index >= MEM_BU(0, db)) return "";
+        const gpr spells = MEM_W(0x10, db);
+        return heap_pointer(spells) ? game_string(rdram, spells + 0x26 * index + 2, 24) : "";
+    }
+
+    // An element's name (element_labels 0x800E0C00: a pointer into the common strings, ElementNone first).
+    std::string element_name(uint8_t* rdram, uint32_t element) {
+        static const char* const names[] = { "", "Earth", "Solar", "Physical", "Necromancy", "Fire", "Lunar", "Naming", "Water", "Magic",
+                                             "Air", "Star", "Elemental", "Chaos", "Cutting", "Smashing", "Holy" };
+        if (element == 0 || element > 16) return "";
+        const gpr table = MEM_W(0, (gpr)(int32_t)0x800E0C00);
+        const std::string text = heap_pointer(table) ? game_string(rdram, MEM_W(4 * element, table)) : "";
+        return text.empty() ? names[element] : text;
+    }
+
+    struct GearEffect {
+        std::string label, value;     // the card's line
+        uint32_t colour;
+        std::string tag, tag_short;   // the list row's words for it (empty: not on the row), and a shorter form
+        int rank;                     // the row's order: bonuses, then spells, then protection, then penalties
+    };
+
+    // What a piece of gear does, in the game's popup's order (the card shows them all; the list's row as many as fit, by rank).
+    std::vector<GearEffect> gear_effects(uint8_t* rdram, gpr item, uint32_t id) {
+        static const char* const stat_short[] = { "Int", "Wil", "Dex", "End", "Str", "Sta" };
+        static const char* const skill_short[] = { "Alc", "Dip", "Hea", "Lor", "Mec", "Mer", "Rng", "Stl", "Thf", "Trb", "War", "Wiz" };
+        const uint32_t ink = 0x40386A, green = 0x2F6B3A, red = 0x8E2323;
+        auto in_ram = [](gpr p) { const uint32_t u = (uint32_t)p; return u >= 0x80000400u && u < 0x80E6A000u; };
+        std::vector<GearEffect> out;
+        const gpr e = gear_entry(rdram, id);
+        if (e != 0) {
+            const int need_int = (int)MEM_BU(0x1D, e), need_str = (int)MEM_BU(0x1C, e);
+            if (need_int != 0) out.push_back({ common_string(rdram, 0x226, "Intelligence needed"), std::to_string(need_int), ink, "", "", 99 });
+            if (need_str != 0) out.push_back({ common_string(rdram, 0x219, "Strength needed"), std::to_string(need_str), ink, "", "", 99 });
+            const int dmg = (int)MEM_BU(0x1A, e), prot = (int)MEM_BU(0x1B, e);
+            if (dmg != 0) out.push_back({ common_string(rdram, 0x21B, "Damage"), signed_number(dmg), green, "Dmg " + signed_number(dmg), "Dmg " + signed_number(dmg), 5 });
+            if (prot != 0) out.push_back({ common_string(rdram, 0x220, "Protection"), signed_number(prot), green, "Prot " + std::to_string(prot), "Prot " + std::to_string(prot), 4 });
+        }
+        const gpr mod = MEM_W(0xC, item);  // the stat change
+        if (in_ram(mod)) {
+            const int stat = (int)(int8_t)MEM_BU(0, mod), amount = (int)(int8_t)MEM_BU(1, mod);
+            if (stat >= 0 && stat < 6 && amount != 0) {
+                const std::string t = std::string(stat_short[stat]) + " " + signed_number(amount);
+                out.push_back({ stat_name(stat), signed_number(amount), amount > 0 ? green : red, t, t, amount > 0 ? 1 : 7 });
+            }
+        }
+        if (e != 0) {
+            const int skill = (int)MEM_BU(0x23, e), amount = (int)(int8_t)MEM_BU(0x24, e);
+            if (skill < 12 && amount != 0)
+                out.push_back({ skill_name(skill), signed_number(amount), amount > 0 ? green : red, std::string(skill_name(skill)) + " " + signed_number(amount),
+                                std::string(skill_short[skill]) + " " + signed_number(amount), amount > 0 ? 0 : 8 });
+            const uint32_t magic = MEM_BU(0x28, e);  // a spell on the wearer while it is worn (Boots of Speed: Haste)
+            const std::string name = magic != 0xFF ? spell_db_name(rdram, magic) : "";
+            if (!name.empty()) out.push_back({ "Magic", name, ink, name, "Magic", 2 });
+        }
+        const gpr charges = MEM_W(0x10, item);  // a spell it casts, with its charges
+        if (heap_pointer(charges)) {
+            const gpr spell = MEM_W(0, charges);
+            const std::string name = heap_pointer(spell) ? game_string(rdram, MEM_W(4, spell)) : "";
+            const std::string n = std::to_string(MEM_BU(4, charges));
+            const bool wand = (id >> 8) == 13;
+            if (!name.empty())
+                out.push_back({ wand ? common_string(rdram, 0x227, "Charges") : std::string("Casts"), wand ? name + " x" + n : name, ink,
+                                wand ? name + " x" + n : name, wand ? "x" + n : "Spell", wand ? -1 : 3 });
+        }
+        if (e != 0) {
+            const uint32_t element = MEM_BU(0x2A, e);
+            const std::string el = element_name(rdram, element);
+            if (!el.empty()) {
+                const uint32_t bits = (uint32_t)MEM_W(0x2C, e);
+                float factor = 1.0f;
+                std::memcpy(&factor, &bits, sizeof factor);
+                const int pct = (int)std::lround((1.0f - factor) * 100.0f);
+                if (pct != 0)
+                    out.push_back({ "Resists " + el, std::to_string(pct) + "%", pct > 0 ? green : red, (pct > 0 ? "Res " : "Weak ") + el,
+                                    pct > 0 ? "Res" : "Weak", pct > 0 ? 6 : 9 });
+            }
+        }
+        return out;
+    }
+
+    // A gear row's words for what it does (the regular page, #85): its effects by rank, each in a long and a short form.
+    std::vector<std::pair<std::string, std::string>> gear_tags(uint8_t* rdram, gpr item, uint32_t id) {
+        std::vector<GearEffect> fx = gear_effects(rdram, item, id);
+        std::stable_sort(fx.begin(), fx.end(), [](const GearEffect& a, const GearEffect& b) { return a.rank < b.rank; });
+        std::vector<std::pair<std::string, std::string>> out;
+        for (const GearEffect& f : fx) {
+            if (!f.tag.empty()) out.push_back({ f.tag, f.tag_short });
+        }
+        return out;
+    }
 }
 
 namespace {
@@ -10407,16 +10632,10 @@ gpr draw_details_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSee
             line(common_string(rdram, 0x223, "Stealth"), signed_number(stealth), stealth < 0 ? red : green, d(0x27, stealth, true));
         mods(MEM_W(0xC, item), false);
         skill_mod(MEM_W(0x18, item), 0x26, 0x27);
-    } else if (type >= 9 && type <= 15) {  // gear (helmet, cloak, gloves, ring, wand, belt, boots)
-        const int dmg = (int)(int8_t)MEM_BU(0x14, item), prot = (int)(int8_t)MEM_BU(0x15, item);
-        if (dmg != 0) line(common_string(rdram, 0x21B, "Damage"), signed_number(dmg), dmg < 0 ? red : green);
-        if (prot != 0) line(common_string(rdram, 0x220, "Protection"), signed_number(prot), prot < 0 ? red : green);
-        mods(MEM_W(0xC, item), false);
-        mods(MEM_W(0x18, item), true);
-    } else if (type == 19) {  // an amulet
-        mods(MEM_W(0xC, item), false);
+    } else if (is_gear(type)) {  // gear (helmet, cloak, gloves, ring, wand, belt, boots, amulet), worn or carried alike (#85)
+        for (const GearEffect& fx : gear_effects(rdram, item, id)) line(fx.label, fx.value, fx.colour);
     }
-    const gpr charges = MEM_W(0x10, item);  // a spell held (wand, ring, scroll...)
+    const gpr charges = is_gear(type) ? 0 : MEM_W(0x10, item);  // a spell held (a weapon's, armour's, scroll's; gear's is among its effects)
     if (heap_pointer(charges)) {
         const gpr spell = MEM_W(0, charges);
         const std::string sn = heap_pointer(spell) ? game_string(rdram, MEM_W(4, spell)) : "";
@@ -10425,10 +10644,21 @@ gpr draw_details_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSee
     {  // what it does: a potion's text (the combat descriptions'), or an item's (a scroll, an amulet, an ingredient...)
         const std::string text = type == 16 ? combat_entry_text(rdram, ctx, 0x20000u | (id & 0xFF)) : item_description(rdram, ctx, id);
         if (!text.empty()) {
-            for (const std::string& l : wrap_lines(rdram, ctx, text, X(144.0f) - X(28.0f), 0.55f)) {
-                if (y > 168.0f) break;
-                g = ctl_text(rdram, ctx, g, l, X(28.0f), Y(y), 0.55f, ink, alpha);
-                y += 8.0f;
+            // All of it (#85): down to what is drawn under it (Replaces at 171, the price at 181, Wearing at 194), smaller if that is too few lines.
+            const float foot = compare != 0 ? 170.0f : (shop_card_price != -2 || MEM_HU(0xA, item) > 0) ? 180.0f : sheet != 0 ? 192.0f : 204.0f;
+            static constexpr float kFits[][2] = { { 0.55f, 8.0f }, { 0.5f, 7.2f }, { 0.45f, 6.5f }, { 0.42f, 6.0f } };  // scale, line step
+            std::vector<std::string> lines;
+            float scale = 0.55f, step = 8.0f;
+            for (const auto& fit : kFits) {
+                scale = fit[0];
+                step = fit[1];
+                lines = wrap_lines(rdram, ctx, text, X(144.0f) - X(28.0f), scale);
+                if (lines.empty() || y + (float)(lines.size() - 1) * step + 9.0f * scale <= foot) break;
+            }
+            for (const std::string& l : lines) {
+                if (y + 9.0f * scale > foot) break;  // (even the smallest size too long: what doesn't fit stays off, as before)
+                g = ctl_text(rdram, ctx, g, l, X(28.0f), Y(y), scale, ink, alpha);
+                y += step;
             }
         }
     }
@@ -10505,15 +10735,29 @@ gpr draw_text_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& 
     g = ctl_state(rdram, ctx, g);
     g = ctl_text(rdram, ctx, g, title, X(28.0f), Y(90.0f), 0.85f, ink, alpha);
     g = ctl_text(rdram, ctx, g, kind, X(28.0f), Y(105.0f), 0.5f, brown, alpha);
-    float y = 122.0f;
-    for (const std::string& l : wrap_lines(rdram, ctx, text, X(144.0f) - X(28.0f), 0.6f)) {
-        if (y > 172.0f) break;
-        g = ctl_text(rdram, ctx, g, l, X(28.0f), Y(y), 0.6f, ink, alpha);
-        y += 9.0f;
-    }
     std::vector<std::pair<std::string, std::string>> all_facts = facts;
     all_facts.insert(all_facts.end(), trainer_card_facts.begin(), trainer_card_facts.end());
-    float fy = 204.0f - 9.0f * (float)all_facts.size();
+    // All of the text (#85): the facts stay at the card's foot, and when the text would run into them (a trainer's card has up to six) or past
+    // six lines, it is set smaller, from a little higher, and the facts close up, until it fits. Most cards keep the first size.
+    struct Fit { float scale, step, fact_step, top; };
+    static constexpr Fit kFits[] = { { 0.6f, 9.0f, 9.0f, 122.0f }, { 0.55f, 8.0f, 8.4f, 120.0f }, { 0.5f, 7.2f, 7.8f, 117.0f },
+                                     { 0.45f, 6.5f, 7.2f, 115.0f }, { 0.42f, 6.0f, 7.2f, 114.0f } };
+    Fit fit = kFits[0];
+    std::vector<std::string> lines;
+    for (const Fit& k : kFits) {
+        fit = k;
+        lines = wrap_lines(rdram, ctx, text, X(144.0f) - X(28.0f), k.scale);
+        const float facts_top = 204.0f - k.fact_step * (float)all_facts.size();
+        if (lines.empty() || k.top + (float)(lines.size() - 1) * k.step + 9.0f * k.scale + 1.0f <= facts_top) break;
+    }
+    float y = fit.top;
+    const float facts_top = 204.0f - fit.fact_step * (float)all_facts.size();
+    for (const std::string& l : lines) {
+        if (y + 9.0f * fit.scale + 1.0f > facts_top) break;  // (even the smallest size too long: the facts stay clear)
+        g = ctl_text(rdram, ctx, g, l, X(28.0f), Y(y), fit.scale, ink, alpha);
+        y += fit.step;
+    }
+    float fy = 204.0f - fit.fact_step * (float)all_facts.size();
     for (const auto& [label, value] : all_facts) {
         const char* mark = label == "XP cost" || label == "XP to spend" ? "mk_xp" : label == "Gold cost" ? "mk_coin" : nullptr;
         g = ctl_text(rdram, ctx, g, label, X(28.0f), Y(fy), 0.55f, brown, alpha);
@@ -10523,7 +10767,7 @@ gpr draw_text_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& 
             g = page_pic(rdram, g, o, branding_index(mark), 135.5f, fy - 3.0f, 143.5f, fy + 5.0f);
             g = ctl_state(rdram, ctx, g);
         }
-        fy += 9.0f;
+        fy += fit.fact_step;
     }
     return g;
 }
@@ -10687,6 +10931,7 @@ namespace {
         gpr portrait = 0;     // the wearer's portrait (Borg8)
         gpr portrait_widget = 0;  // the game's own widget for it (SMIItem userPortrait)
         std::string qty, right;
+        std::vector<std::pair<std::string, std::string>> tags;  // gear: what it does, by rank (long, short), shown at the right as room allows
         bool worn = false;
         bool usable = false;  // a skill row the game lets A open outside a fight (Alchemist, Healer, Mechanic)
     };
@@ -10804,6 +11049,7 @@ namespace {
                 }
                 if (shown > 1) e.qty = std::to_string(shown);
                 e.right = inventory_stat(rdram, row, thing, type, id);
+                if (is_gear(type)) e.tags = gear_tags(rdram, thing, id);
             } else if (kind == 2) {
                 // WidgetSkillInfo: varU16 +0x5E type << 8 | subtype (0 a skill, 1 a weapon skill, 2 the shield); its icon widget +0x80,
                 // level text +0x84 (varU16: the level), modifier text +0x88 (varU16: the change, or no widget)
@@ -11588,7 +11834,25 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
                 g = pic(g, branding_index("mk_xp"), kListX1 - 9.5f, y - 0.6f, kListX1 - 1.5f, y + 7.4f);
                 g = ctl_state(rdram, ctx, g);
             }
-        } else if (!e.right.empty()) g = ctl_text(rdram, ctx, g, e.right, X(kListX1 - 2.0f), Y(y + kRowDy), kRowScale, sel ? hot : dim, alpha, true);
+        } else if (!e.right.empty()) {
+            g = ctl_text(rdram, ctx, g, e.right, X(kListX1 - 2.0f), Y(y + kRowDy), kRowScale, sel ? hot : dim, alpha, true);
+        } else if (!e.tags.empty()) {  // gear (#85): what it does, as many of its effects as fit beside the name (the first short if need be, none over the name)
+            const gpr font = MEM_W(0, kFontPtr);
+            std::string tag;
+            if (heap_pointer(font)) {
+                const FontState st = font_save(rdram, font);
+                call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+                const float room = (kListX1 - kListX0 - 37.0f) * o.sx / hs - ctl_width(rdram, ctx, font, e.text, kRowScale);
+                for (const auto& [full, brief] : e.tags) {
+                    const std::string next = tag.empty() ? full : tag + ", " + full;
+                    if (ctl_width(rdram, ctx, font, next, kRowScale) <= room) { tag = next; continue; }
+                    if (tag.empty() && ctl_width(rdram, ctx, font, brief, kRowScale) <= room) tag = brief;
+                    break;
+                }
+                font_restore(rdram, font, st);
+            }
+            if (!tag.empty()) g = ctl_text(rdram, ctx, g, tag, X(kListX1 - 2.0f), Y(y + kRowDy), kRowScale, sel ? hot : dim, alpha, true);
+        }
     }
     return g;
 }
@@ -14227,25 +14491,49 @@ namespace {
                 g = ctl_text(rdram, ctx, g, "Alaron's sketch to come", X((rx0 + rx1) / 2.0f), Y(69.0f), 0.45f, dim, alpha, false, true);
             }
         }
-        g = ctl_text(rdram, ctx, g, r.text ? r.text->shown : r.name, X(rx0), Y(94.0f), 0.8f, ink, alpha);
+        const float avail = X(rx1) - X(rx0);  // the right half's width
+        {  // the name: smaller if it is wider than the half (#85)
+            const std::string shown = r.text ? std::string(r.text->shown) : r.name;
+            float ns = 0.8f;
+            while (ns > 0.6f && main_width(rdram, ctx, shown, ns) > avail) ns -= 0.05f;
+            g = ctl_text(rdram, ctx, g, shown, X(rx0), Y(94.0f + (0.8f - ns) * 4.5f), ns, ink, alpha);
+        }
         const bool people = r.text == nullptr;
         g = ctl_text(rdram, ctx, g, people ? std::string("People") : std::string(r.text->family), X(rx0), Y(105.5f), 0.5f, brown, alpha);
         g = ctl_text(rdram, ctx, g, "Fights: " + std::to_string(r.e->meetings), X(rx1), Y(105.5f), 0.5f, brown, alpha, true);
         const std::string note = r.text ? r.text->text : "A person of the story, met in a fight. Alaron has not written about them yet.";
-        float y = 115.0f;
-        for (const std::string& l : wrap_lines(rdram, ctx, note, X(rx1) - X(rx0), 0.55f)) {
-            if (y > 144.0f) break;
-            g = ctl_text(rdram, ctx, g, l, X(rx0), Y(y), 0.55f, ink, alpha);
-            y += 8.0f;
-        }
         const int tier = bestiary_tier(*r.e, r.boss);
         const BestiaryFacts f = bestiary_facts(rdram, ctx, *r.e);
-        float fy = 150.0f;
+        // The facts as rows first, then laid out with the note so that all of both fit (#85). A value too wide beside its label (a long
+        // "Fights with") is set a little smaller, and if still too wide goes on in the rows under it, split at its commas.
+        struct FactRow { std::string label, value; uint32_t colour; float scale; };
+        std::vector<FactRow> facts;
         auto line = [&](const std::string& label, const std::string& value, uint32_t colour) {
-            if (fy > 200.0f) return;
-            g = ctl_text(rdram, ctx, g, label, X(rx0), Y(fy), 0.5f, brown, alpha);
-            g = ctl_text(rdram, ctx, g, value, X(rx1), Y(fy), 0.5f, colour, alpha, true);
-            fy += 7.6f;
+            const float lw = label.empty() ? 0.0f : main_width(rdram, ctx, label, 0.5f) + 4.0f;
+            for (float vs_ = 0.5f; vs_ > 0.435f; vs_ -= 0.02f) {
+                if (lw + main_width(rdram, ctx, value, vs_) <= avail) { facts.push_back({ label, value, colour, vs_ }); return; }
+            }
+            std::vector<std::string> parts;
+            for (size_t at = 0;;) {
+                const size_t comma = value.find(", ", at);
+                parts.push_back(value.substr(at, comma == std::string::npos ? std::string::npos : comma - at));
+                if (comma == std::string::npos) break;
+                at = comma + 2;
+            }
+            std::string row, row_label = label;
+            float room = avail - lw;
+            for (const std::string& part : parts) {
+                const std::string tried = row.empty() ? part : row + ", " + part;
+                if (!row.empty() && main_width(rdram, ctx, tried + ",", 0.5f) > room) {
+                    facts.push_back({ row_label, row + ",", colour, 0.5f });
+                    row_label.clear();
+                    room = avail;
+                    row = part;
+                } else {
+                    row = tried;
+                }
+            }
+            if (!row.empty()) facts.push_back({ row_label, row, colour, 0.5f });
         };
         auto join = [](const std::vector<std::string>& v) {
             std::string s;
@@ -14274,6 +14562,36 @@ namespace {
             line("", c, ink);
         } else {
             line("Attributes", "?", dim);
+        }
+        // The note gets every line it needs and the facts go under it: from 150 as always when the note is four lines or fewer, else under its
+        // last line. When the last row would come past the page's foot (the hint at 200 while there is one, the rule's end at 204), the rows
+        // close up under a short note, and failing that the note and the rows are set smaller, a step at a time, until it all fits.
+        struct Fit { float scale, step, fact_step; };
+        static constexpr Fit kFits[] = { { 0.55f, 8.0f, 7.6f }, { 0.5f, 7.3f, 7.2f }, { 0.47f, 6.9f, 6.8f }, { 0.44f, 6.5f, 6.4f } };
+        const float last_row = tier < 3 ? 193.0f : 197.0f;  // the last row's top
+        Fit fit = kFits[0];
+        std::vector<std::string> note_lines;
+        float fy = 150.0f;
+        for (const Fit& k : kFits) {
+            fit = k;
+            note_lines = wrap_lines(rdram, ctx, note, avail, k.scale);
+            const float note_end = 115.0f + (float)note_lines.size() * k.step + 3.0f;
+            const float rows_h = ((float)facts.size() - 1.0f) * k.fact_step;
+            fy = std::max(150.0f, note_end);
+            if (fy + rows_h <= last_row) break;
+            fy = note_end;  // closed up under a short note
+            if (fy + rows_h <= last_row) break;
+        }
+        float y = 115.0f;
+        for (const std::string& l : note_lines) {
+            g = ctl_text(rdram, ctx, g, l, X(rx0), Y(y), fit.scale, ink, alpha);
+            y += fit.step;
+        }
+        for (const FactRow& row : facts) {
+            if (fy > last_row + 0.01f) break;  // (even the smallest size too long: the hint and the rule stay clear)
+            g = ctl_text(rdram, ctx, g, row.label, X(rx0), Y(fy), 0.5f, brown, alpha);
+            g = ctl_text(rdram, ctx, g, row.value, X(rx1), Y(fy), row.scale, row.colour, alpha, true);
+            fy += fit.fact_step;
         }
         if (tier < 3) {
             std::string hint = "Fight more of them, or cast Sense Aura.";
@@ -14601,6 +14919,7 @@ bool popup_borg8(uint8_t* rdram, recomp_context* ctx, gpr w) {
 // WidgetText::Render (a message) and WidgetClipText::Render (a choice), before they draw (a0 the widget, a1 the display list): in a pop-up the words
 // are written here instead. 1: done.
 extern "C" int aidyn_popup_text(uint8_t* rdram, recomp_context* ctx, int choice) {
+    if (choice && hp_gold_fit != 0 && (gpr)(int32_t)ctx->r4 == hp_gold_fit) { ctx->r2 = ctx->r5; return 1; }  // the character page's Gold: aidyn_hp_parts_end writes it
     if (aidyn::settings::graphics().tabbed_lists && heap_pointer(doll_lists) && after_battle(rdram, doll_lists)) {  // the Stats page's own words: the port writes them
         const gpr stats = MEM_W(0xA0, doll_lists), w0 = (gpr)(int32_t)ctx->r4;
         if (heap_pointer(stats) && heap_pointer(w0)) {
