@@ -69,7 +69,7 @@ jobs:
       - name: SDL2 (cached)
         if: steps.have.outputs.ok == 'true'
         id: sdl_cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/sdl2
           key: sdl2-${{ runner.os }}-${{ runner.arch }}-2.32.10-v1
@@ -88,7 +88,7 @@ jobs:
       - name: MIPS binutils (cached)
         if: steps.have.outputs.ok == 'true'
         id: mips_cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/mips
           key: mips-binutils-${{ runner.os }}-${{ runner.arch }}-2.45.1-v1
@@ -111,7 +111,7 @@ jobs:
         id: toolkit_sha
         run: |
           echo "sha=$(git ls-remote https://github.com/spitzdano/n64-recomp-toolkit HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: steps.have.outputs.ok == 'true'
         id: toolkit_cache
         with:
@@ -170,7 +170,7 @@ jobs:
       # Only the .dmg and its checksum leave the job: no ROM and no recompiled source. One day, then it's gone.
       - name: Keep the .dmg
         if: steps.have.outputs.ok == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
           path: |
@@ -197,7 +197,7 @@ jobs:
       VERSION: ${{ inputs.version || '1.0.3-beta.0' }}
     steps:
       - name: Get the .dmg
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: macos-dmg
           path: dmg
