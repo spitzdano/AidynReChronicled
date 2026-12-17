@@ -8001,21 +8001,75 @@ namespace {
     }
     std::filesystem::path save_versions_path() { return save_dir / "save-versions.txt"; }
 
+    // The records beside the saves (versions, Fair play, the bestiary) are text files the port adds a line to with each
+    // save. A line can come out damaged: cut short, or zeros where its text should be, when the PC loses power or the
+    // game is stopped while one is written; and the next line added then ran on from it. Read as a stream of words,
+    // one such line put a word that wasn't a number where a hash belongs, std::stoull threw, and every load (Continue,
+    // Quick Load, the Load screen) and every save after closed the game (#86). Now each line is read on its own, a
+    // damaged one is passed over (its save loads as one without a record), and a new line always starts on its own.
+    bool parse_hex(const std::string& s, uint64_t& out, size_t max_digits = 16) {
+        if (s.empty() || s.size() > max_digits) return false;
+        uint64_t v = 0;
+        for (const char c : s) {
+            const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+            if (d < 0) return false;
+            v = v << 4 | (uint64_t)d;
+        }
+        out = v;
+        return true;
+    }
+    // Each line of a record file (zero bytes and the carriage return left out), its words to `use`, which says whether
+    // the line was sound; the damaged ones are counted in the log.
+    template <class F>
+    void read_records(const std::filesystem::path& path, F use) {
+        std::ifstream in(path, std::ios::binary);
+        int damaged = 0;
+        for (std::string line; std::getline(in, line);) {
+            line.erase(std::remove_if(line.begin(), line.end(), [](char c) { return c == '\0' || c == '\r'; }), line.end());
+            if (line.find_first_not_of(" \t") == std::string::npos) continue;
+            std::istringstream words(line);
+            if (!use(words)) damaged++;
+        }
+        if (damaged > 0) {
+            fprintf(stdout, "Saves: %s has %d damaged line%s, passed over\n", path.filename().string().c_str(), damaged, damaged == 1 ? "" : "s");
+            fflush(stdout);
+        }
+    }
+    // A line added to a record file: on a line of its own even when the file's last line was cut short.
+    void append_record(const std::filesystem::path& path, const std::string& line) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        bool own_line = true;
+        if (!ec && size > 0) {
+            std::ifstream in(path, std::ios::binary);
+            char last = '\n';
+            in.seekg(-1, std::ios::end);
+            own_line = !in.get(last) || last == '\n';
+        }
+        std::ofstream(path, std::ios::app) << (own_line ? "" : "\n") << line << "\n";
+    }
+    bool known_version(const std::string& v) {
+        return v == "original" || v == "aidyn-patch" || v == "aidyn-plus" || v == "action-edition";
+    }
+
     void note_version(uint64_t h, const std::string& v, bool keep_first) {
         if (keep_first && save_versions.count(h)) return;
         save_versions[h] = v;
-        std::ofstream out(save_versions_path(), std::ios::app);
         char line[64];
-        snprintf(line, sizeof(line), "%016llx %s\n", (unsigned long long)h, v.c_str());
-        out << line;
+        snprintf(line, sizeof(line), "%016llx %s", (unsigned long long)h, v.c_str());
+        append_record(save_versions_path(), line);
     }
 
     void load_save_versions() {
         if (save_versions_loaded || save_dir.empty()) return;
         save_versions_loaded = true;
-        std::ifstream in(save_versions_path());
-        std::string hex, v;
-        while (in >> hex >> v) save_versions[std::stoull(hex, nullptr, 16)] = v;  // later lines win
+        read_records(save_versions_path(), [](std::istringstream& words) {
+            std::string hex, v;
+            uint64_t h = 0;
+            if (!(words >> hex >> v) || !parse_hex(hex, h) || !known_version(v)) return false;
+            save_versions[h] = v;  // later lines win
+            return true;
+        });
         if (std::filesystem::exists(save_versions_path())) return;
         for (const char* stem : { "aidyn", "aidyn-patch", "aidyn-plus", "action-edition" }) {  // the first start: what's there now
             const std::string v = std::string(stem) == "aidyn" ? "original" : stem;
@@ -12694,12 +12748,13 @@ namespace {
     void fair_load_records() {
         if (fair_records_loaded || save_dir.empty()) return;
         fair_records_loaded = true;
-        std::ifstream in(fair_path());
-        std::string line;
-        while (std::getline(in, line)) {
-            std::istringstream words(line);
+        read_records(fair_path(), [](std::istringstream& words) {  // (a damaged line passed over: read_records, #86)
             std::string hex, bits;
-            if (!(words >> hex >> bits)) continue;
+            uint64_t h = 0;
+            if (!(words >> hex >> bits) || !parse_hex(hex, h) || bits.size() < 3 ||
+                bits.find_first_not_of("01x") != std::string::npos) {
+                return false;
+            }
             FairRules r;
             r.known = !bits.empty() && bits[0] != 'x';
             for (int i = 0; i < 3 && i < (int)bits.size(); i++) r.on[i] = bits[i] == '1';
@@ -12710,19 +12765,23 @@ namespace {
             r.fixed_loot = bits.size() > 7 && bits[7] == '1';  // a record from before fixed loot: off
             auto keys = [&](std::set<uint32_t>& into) {
                 std::string list;
-                if (!(words >> list) || list == "-") return;
+                if (!(words >> list) || list == "-") return true;
                 std::istringstream in(list);
                 for (std::string k; std::getline(in, k, ',');) {
-                    if (!k.empty()) into.insert((uint32_t)std::stoul(k, nullptr, 16));
+                    uint64_t key = 0;
+                    if (k.empty()) continue;
+                    if (!parse_hex(k, key, 8)) return false;
+                    into.insert((uint32_t)key);
                 }
+                return true;
             };
-            keys(r.beaten);
-            keys(r.looted);
+            if (!keys(r.beaten) || !keys(r.looted)) return false;
             std::string seed;
-            if (words >> seed) r.loot_seed = std::stoull(seed, nullptr, 16);
+            if (words >> seed && !parse_hex(seed, r.loot_seed)) return false;
             if (r.loot_seed == 0) r.fixed_loot = false;  // nothing to roll from
-            fair_records[std::stoull(hex, nullptr, 16)] = r;
-        }
+            fair_records[h] = r;
+            return true;
+        });
     }
 
     // The record's 0/1s (also the log's): the rules, the sparkle, fights stay won, chests stay empty, better shops,
@@ -12901,7 +12960,6 @@ void fair_note_save(uint64_t hash) {
     fair_load_records();
     if (!fair.known && !fair.sparkle) return;  // nothing to record: it plays without the rules either way
     fair_records[hash] = fair;
-    std::ofstream out(fair_path(), std::ios::app);
     char head[32];
     snprintf(head, sizeof head, "%016llx ", (unsigned long long)hash);
     auto list = [](const std::set<uint32_t>& keys) {
@@ -12915,7 +12973,7 @@ void fair_note_save(uint64_t hash) {
     };
     char seed[24];
     snprintf(seed, sizeof seed, "%llx", (unsigned long long)fair.loot_seed);
-    out << head << fair_bits(fair) << " " << list(fair.beaten) << " " << list(fair.looted) << " " << seed << "\n";
+    append_record(fair_path(), head + fair_bits(fair) + " " + list(fair.beaten) + " " + list(fair.looted) + " " + seed);
 }
 
 void fair_loaded_save(uint64_t hash) {
@@ -14123,9 +14181,13 @@ namespace {
     void bestiary_load_records() {
         if (bestiary_records_loaded || save_dir.empty()) return;
         bestiary_records_loaded = true;
-        std::ifstream in(bestiary_path());
-        std::string hex, rec;
-        while (in >> hex >> rec) bestiary_records[std::stoull(hex, nullptr, 16)] = rec;  // later lines win
+        read_records(bestiary_path(), [](std::istringstream& words) {  // (a damaged line passed over: read_records, #86)
+            std::string hex, rec;
+            uint64_t h = 0;
+            if (!(words >> hex >> rec) || !parse_hex(hex, h)) return false;
+            bestiary_records[h] = rec;  // later lines win
+            return true;
+        });
     }
 
     // The table entry of an entity ID, or 0.
@@ -14618,7 +14680,7 @@ void bestiary_note_save(uint64_t hash) {
     bestiary_records[hash] = rec;
     char head[32];
     snprintf(head, sizeof head, "%016llx ", (unsigned long long)hash);
-    std::ofstream(bestiary_path(), std::ios::app) << head << rec << "\n";
+    append_record(bestiary_path(), head + rec);
 }
 
 void bestiary_loaded_save(uint64_t hash) {

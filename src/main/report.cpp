@@ -148,6 +148,11 @@ std::filesystem::path aidyn::report::make(const std::string& reason,
         for (const char* suffix : { "-quicksave.sav", "-autosave-1.sav", "-autosave-2.sav", "-lastsave.sav" }) {
             add_file("saves/" + stem + suffix, g_pak.parent_path() / (stem + suffix), false);
         }
+        // The records kept beside the saves (which version wrote each, Fair play, the bestiary): as they are on disk,
+        // a damaged line included (#86).
+        for (const char* records : { "save-versions.txt", "save-rules.txt", "save-bestiary.txt" }) {
+            add_file(std::string("saves/") + records, g_pak.parent_path() / records, false);
+        }
     }
     for (const auto& [name, bytes] : extra) {
         add(name, bytes.data(), bytes.size());
