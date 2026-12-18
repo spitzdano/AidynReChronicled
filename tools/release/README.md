@@ -155,9 +155,9 @@ An Xbox-style controller, or the keyboard:
 | Right stick (click: recentre) | Mouse (middle button: recentre) | Camera |
 | A / B | Z / X, left / right mouse button | Confirm, talk, attack / back, cancel |
 | X / Y | K / I | Details, spells / items; switch versions (title screen) |
-| View | J | Quicksave (walking about) |
+| View | J | Show / hide the controls card (walking, combat) |
 | LT / RT | C / L, mouse back / forward button | Sneak (walking), end turn (combat); previous / next party member (pause menu, shops, trainers) |
-| LB / RB | Q / E | Show / hide the controls card (walking, combat); previous / next page (pause menu) |
+| LB / RB | Q / E | Walking about: quicksave / Quick Load (tap RB, then again within 3 seconds to load); previous / next page (pause menu) |
 | Menu | Enter | Pause menu |
 | Left stick click | hold Tab | Fast-forward on / off (3x). In combat, Combat speed and Enemy turns (ReChronicled page) speed each side up on their own; fast-forward doesn't add to them: the faster of the two is used |
 | | F2 | The newly painted art off / on, to compare with what was there before |
@@ -166,7 +166,7 @@ An Xbox-style controller, or the keyboard:
 Every key and mouse button can be changed: **Controls** on the title screen's menu, or the last row of the pause menu's
 **ReChronicled** page. Pick a row, press A, then the key, mouse button or wheel step you want (Esc cancels, Y clears it);
 two bindings to an action, and the mouse's sensitivity is there too. While the keyboard or mouse is what you last used,
-the on-screen prompts (the controls card on LB, the menu hints, the page arrows, "Continue" in conversations) show your
+the on-screen prompts (the controls card on View, the menu hints, the page arrows, "Continue" in conversations) show your
 keys instead of the controller's buttons.
 
 **PlayStation and Nintendo 64 pads.** The table above is the Xbox layout. A PS3, PS4 or PS5 pad works the same, button for button
@@ -190,7 +190,7 @@ All in the data folder (see "Your ROM and the data folder"):
   copied in under this name: Project64's and ares' as they are, Mupen64Plus' and RetroArch's are converted when the game
   starts, the original kept in `backups/`). `backups/` keeps its last
   20 states (at each start and before each save).
-- `aidyn-patch-quicksave.sav`, `-autosave-1.sav`, `-autosave-2.sav`, `-lastsave.sav`: the quicksave (View while
+- `aidyn-patch-quicksave.sav`, `-autosave-1.sav`, `-autosave-2.sav`, `-lastsave.sav`: the quicksave (LB while
   walking about), the two newest autosaves and a copy of the last save made on the pak, for Quick Load and Continue.
 - `logs/last-run.log`: what the last start printed. Look there if something goes wrong.
 - `reports/`: problem reports, one `.zip` each with the logs, settings and saves: written by the game when it
