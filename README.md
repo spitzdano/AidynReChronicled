@@ -58,8 +58,10 @@ Updates come through the game itself (**Updates** on the title menu), so once it
 - **Quicksave, autosaves, Quick Load and Continue**, in files of their own beside the Controller Pak; Load Game and
   Quick Load during fights too, and Quit to Title.
 - **Fast-forward** (3x) and a **faster walk** (1.5x by default, up to 2x).
-- **Clearer combat**: a turn-order bar, a combat log, framed portraits with HP, stamina and a tired mark, easier aiming, what a
-  spell, skill or potion does and costs shown while you choose it, and faster turns if you like (your party's and the enemies').
+- **Clearer combat**: a turn-order bar, a combat log, framed portraits with HP, stamina and a tired mark, the spells on each
+  fighter and the rounds they have left (HP, stamina and spells on the party's portraits in the field too), easier aiming,
+  what a spell, skill or potion does and costs shown while you choose it, and faster turns if you like (your party's and
+  the enemies').
 - **Better inventory, spells and skills lists**: tabs on LB and RB (weapons, armour, jewellery, magic, potions, items; the spell
   schools; skills and arms), a sort on Y (the game's order, by type, by name), group headings, and a Details switch on X: a
   card for the highlighted item, spell or skill in place of the paper doll, with what it is and does, how it compares with what the
@@ -313,7 +315,7 @@ Switching versions:
 | C-right | RT | L, mouse forward button | pause menu, shops, trainers: next party member |
 | Z | LT | C, mouse back button | walking: hold + stick to sneak; combat: end the turn; pause menu, shops, trainers: previous party member (passed to the game as C-left; the game's Z turned the page back, as LB does) |
 | L | LB | Q | walking: quicksave; in combat: nothing (not passed to the game in either; in combat it was a second End turn); pause menu: previous page |
-| R | RB | E | pause menu: next page; hold + stick: the game's own camera control |
+| R | RB | E | walking: a tap asks for a quick load, a second within 3 seconds loads (#85); pause menu: next page; hold + stick: the game's own camera control |
 | Start | Menu | Enter | pause menu; back to the game |
 | D-pad | D-pad | keypad 8 4 5 6 | menus |
 
@@ -388,6 +390,7 @@ these defaults on the first run:
         "fast_forward_speed": 3,
         "combat_enemy_speed": 2,
         "combat_party_speed": 1,
+        "varied_battle_starts": true,
         "save_backups": 20
     },
     "audio": {
@@ -432,6 +435,7 @@ these defaults on the first run:
 | `fast_forward_speed` | 2 to 6: how much faster the game runs while fast-forward (left stick click, Tab) is on. In combat the faster of this and `combat_enemy_speed` / `combat_party_speed` is used, not both multiplied |
 | `combat_enemy_speed` | 1 (off) to 6: enemy turns in combat run this much faster on their own (the ReChronicled page's Enemy turns: Original, 2x, 3x, 4x) |
 | `combat_party_speed` | 1 (off) to 3: the party's turns in combat run this much faster while they move and act, never while you choose (the ReChronicled page's Combat speed: Original, 1.5x, 2x, 3x) |
+| `varied_battle_starts` | `true` (the ReChronicled page's Varied battle starts): where the party and the enemies stand when a fight begins is picked from more of the battlefield's own layouts: the enemies may come from either side, nearer or further, but never closer or further apart than the game's own line-ups on that battlefield put them, everyone faces the other side as the game had them face it, and whoever was surprised still starts with their back turned (#85). Walking into a group, the game's own start was the closest on most battlefields, so the enemies now mostly start further off. A group you talk to before it attacks varies like any other; fights the story starts from a conversation, fights against Kitarak, the Lizard Man Boss, the Marquis, Pochanargat, the Shadow, Ehud, Prince Sheridan, Lugash or one of the seven Drakeguardians (Ksathra, Shatrevar, Mehrdad, Golnar, Nasim, Behrooz, Assim), and the goblin ambush at the start keep the game's line-up. `false`: the game's own, which on each battlefield was nearly always one of two |
 | `enhanced` (audio) | `false`: the sound exactly as the game makes it. `true` (the ReChronicled page's Sound, Enhanced): louder, with a little more treble, through a limiter that holds the peaks at -1 dBFS (`src/main/audio.cpp`) |
 | `loudness_db` (audio) | 0 to 24: how much louder Enhanced plays (the game's own mix measures -35 to -39 LUFS; +18 brings it to about -17 to -19, like other games) |
 | `brightness_db` (audio) | 0 to 12: Enhanced's treble lift above about 3 kHz (the game's instrument samples have almost nothing above 4 kHz) |
@@ -453,6 +457,8 @@ these defaults on the first run:
 | `inventory_sort` | the order of those lists (Y): 0 the game's, 1 by type or school (default), 2 by name |
 | `details` | Details on (X): a card for the highlighted entry beside the list; off in a new game, remembered |
 | `combat_log` | combat: the log of the fight at the bottom left (see "Combat log" below; `false`: none) |
+| `spell_effects` | combat: the spells on each fighter as icons beside the portrait columns, and listed with their rounds left on the turn's message box; walking about: the same icons above the party's portraits (see "Spell effects" below; the ReChronicled page's Spell effects; `false`: none) |
+| `field_bars` | walking about: each party member's life (combat's colours) over a blue stamina bar on the frame under their portrait, and combat's zZ at no stamina (see "Life bars and spells on the field portraits" below; the ReChronicled page's Life bars; `false`: none) |
 | `damaged_portraits` | a party member's portrait shows how hurt they are, in five steps by their hit points, in the pause menu, the party bar, the combat columns and strips and the save slots (the ReChronicled page's Damaged portraits; `false`: always the fresh portrait) |
 | `combat_descriptions` | combat: what the highlighted spell, skill or item does, beside its menu (the ReChronicled page's Combat descriptions; `false`: none) |
 | `fps_counter` | `true`: the frames shown a second at the top right (left of the fast-forward marker when that shows), over everything, in the game's font (the Display page; default `false`) |
@@ -477,7 +483,8 @@ Window, `fps_counter`, `hud_at_edges`, `draw_distance` from 1 to 3 in halves, An
 Supersampling as `supersampling` (Off, 2x; 3 and 4 only in the file); the title menu has the same page as **Display**,
 before a game is started) and **ReChronicled** (`enhanced` as Sound,
 `restored_samples` as Instruments, `turn_order`, `walk_speed` from 1 to 2 in quarters, `combat_party_speed` as Combat
-speed, `combat_enemy_speed` as Enemy turns, `controls_card`, `button_prompts`, `combat_log`,
+speed, `combat_enemy_speed` as Enemy turns, `varied_battle_starts`, `controls_card`, `button_prompts`, `tabbed_lists`,
+`combat_log`, `combat_descriptions`, `damaged_portraits`, `field_bars` as Life bars, `spell_effects` as Spell effects,
 `smooth_animation_loops`, `right_stick_camera`, `camera_sensitivity` as Walking camera sensitivity from 0.5x to 2x in
 quarters, `battle_camera_sensitivity` as Battle camera sensitivity from 0.25x, `camera_invert_x` and `_y`, and Report a problem).
 Up / down pick one, A or left / right change it, B goes back. Each change takes effect at once and is written into
@@ -554,7 +561,11 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
     map and position), then goes back to where it was, so nothing else the game rolls changes. Each playthrough
     rolls differently; within one a chest always holds the same, in whatever order chests are opened. Every fight with
     a group on the map (wanderers, and those a conversation starts, the bosses too) is a fixed one; camp ambushes stay
-    random, and so does the fight itself (hits, damage, spells). `AIDYN_FAIR_LOG=1` logs each fixed roll and its seed.
+    random, and so does the fight itself (hits, damage, spells). With Varied battle starts a fixed fight's line-up is
+    fixed too, from its place and how the party came on it (walking into it from behind or not; caught sneaking,
+    walking or running): reloading and coming on it the same way gives the same one. In an ambush a Ranger's check still moves the party as in the
+    original, which can change it; turning Varied battle starts off gives the original's. `AIDYN_FAIR_LOG=1` logs each
+    fixed roll and its seed.
   - *Treasure sparkle* (off by default; Keen Eye for finishing the game without it): a pulsing star over every
     container within about 20 units still to be opened and holding something (chests, gold, herb, spice and gem
     patches), where the camera can see it: the game's `CheckCollision` on the line from the camera to it (a hit within
@@ -670,7 +681,11 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
   which the pak screens keep only while open). The pause menu gets **Quick Load** after Load Game (the newest quick or
   autosave: QuestData::LoadFromMemPak, then the pause menu's own after-load callback), the title menu **Continue**
   first (the newest of those and `-lastsave.sav`, a copy of each save made to the pak; then the title's after-load
-  callback). A damaged file (its checksum) is passed over. `AIDYN_SAVE_LOG=1` prints each step and the walk's states.
+  callback). In the field a tap of RB does what Quick Load does (#85), asked first (a second tap within 3 seconds), only
+  while walking about with no pop-up, menu or message of the game's up: the save is checked, the walk fades out into
+  gameStateB 4 (what the pause menu's Load leaves: the walk cleared away) and the next frame loads it, as after a load
+  chosen in a fight; RB held with the stick is still the game's camera. A damaged file (its checksum) is passed over.
+  `AIDYN_SAVE_LOG=1` prints each step and the walk's states.
 - **Quit, and loading in a fight.** The Menu page ends with **Quit to Title** (it asks first: chosen once it reads
   "Really Quit?" with a notice that unsaved progress is lost; moving off it puts it back), the title screen's menu
   with **Quit Game** (an `SDL_QUIT`, as the window's close button). In the field the pause menu closes as after Help
@@ -718,6 +733,30 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
   goes above the message box. Placement uses the window's real shape with `aspect: "window"`. The latest fight is also written to `combat-log.txt` in the data
   folder. All messages go through `copy_string_to_textbox` (hooked); a message repeated in the same turn is left out.
   `combat_log` (the ReChronicled page) turns it off; `AIDYN_COMBAT_LOG_DEBUG=1` prints each message.
+- **Spell effects (#85).** Beside each big combat slot (the four a side with portraits; enemies past the fourth are small
+  markers and get none), outside its frame toward the picture's middle, a round dark plate (`fx_plate`) per spell on
+  that fighter: the game's own spell symbol (`BORG8_IconSpellN` by `SpellDB::GetIcon`, so the art pack paints it) shaded
+  by its school, the rim green for a buff and red for a debuff by the spell's target in the spell database (the symbol
+  alone can't tell: Haste and Exhaustion share one), and the rounds left on a small tab: this round counted, so "1" is
+  its last (the timer / 600 frames, rounded up, plus 1, as the timer loses 600 as each round begins and a spell at 0
+  stays the whole round; none for one that lasts). Up to six places (two columns of three), the sixth "+n" for seven or more. Only for fighters still in the
+  fight, once their portrait reaches its slot, with the column's HUD alignment. Under "<name> begins action" the
+  message box lists the acting fighter's spells, one a line (symbol, name, rounds left; Web of Starlight's "at most"),
+  four at most, the fourth "+n more" for five or more; it fades in and out with the message.
+  The symbols are loaded once a fight and freed with the combat HUD (`combatgui_free`, hooked). `spell_effects` turns
+  both off; `AIDYN_EFFECTS_TEST=1` gives every fighter without spells some made-up ones, to look at them.
+- **Life bars and spells on the field portraits (#85).** While walking about, the party row (`func_8002583C`, hooked)
+  shows each member's life and stamina on the frame's bottom rail under the portrait: combat's bars (`getHPColor` over
+  `0x4A9CFF` on a black backing; life 1.25 units, stamina 1, 1.5 in from the window's sides) and combat's zZ at 0
+  stamina. On the top rail above it, the spells on them as combat's plates, from the window's right corner leftward,
+  three at most and then a smaller gold "+n"; no rounds count, as outside a fight time goes by the clock. The bars and
+  plates cover no portrait pixel, so the damaged portraits still show; only the zZ sits on the portrait's top right,
+  as in combat. With the redrawn row they sit on its slots' rails; with the
+  game's own row (textures off, F2, no art pack) they go inside its glow frames, under and over each portrait, from a
+  hook at `DrawParty`'s return. They slide and fade with the row, and the game doesn't draw it in menus, dialogue or
+  cutscenes. The field loads its own copies of the symbols and frees them with the walk's HUD
+  (`Portraits::FreeBorder`, hooked). `field_bars` turns the bars off, `spell_effects` the plates;
+  `AIDYN_EFFECTS_TEST=1` and `AIDYN_TIRED_TEST=1` show them without casting or tiring.
 - **Turn order.** In combat an ornate bar across the top (pieces cut from Spitzdano's concept, `art/turn-order`, by
   `tools/branding/turn_order.py`) shows "Round" and its number on a plate, the turns left in the round from the
   fighter whose turn it is (in a glowing gold frame, the others bronze), then a divider and the next round on its own
@@ -892,7 +931,14 @@ All in `src/game/patches.cpp`, hooked from `aidyn.us.toml`:
   The treasure screen (a chest, sack or pile) shows a row of hints under "Found: ... gold", like the inventory page's own
   DETAILS: A "Take" on the treasure list or "Put back" on the party's inventory, B "Leave", the D-pad "Switch". The screen
   is known by its title picture being drawn (the hints follow its place and fade); the list A acts on comes from the
-  barter widget, kept from its constructor (`func_8003CB68`).
+  barter widget, kept from its constructor (`func_8003CB68`). Herbs, spices and gemstones picked in the field come up on
+  the same screen. With `tabbed_lists` and `button_prompts` on (the defaults; the port's lists are drawn only then), a
+  Take turns the party's list to the item's tab (All stays All) and puts its cursor on the row it went to, drawn violet
+  while the cursor is still in the loot (a chest's or a fight's other items left; a lone reagent's take hands the cursor
+  to the party list), so the count the party now has shows at once (#85; the game's own list already does this). The hook
+  is in `WidgetBarter::AFunc` (`func_8003D7CC`), just after the game moves its highlight there. The cursor is the one the
+  pause menu's Inventory page and the shops keep, so the page then opens on that item (the last one taken); if it has been
+  used up since, on that tab (where the game's highlight is, else its first row; All if the tab is empty).
   A shop (its Buy title) gets "Buy" or "Sell" on A, "Appraise" on Y on its own list, and "Switch". The inventory page
   gets what A does to the highlighted item at its bottom left (Equip, Unequip or Use, read from the inventory list: the
   lists widget is kept from its setup, `func_80030C50`), "Lists" (the D-pad: Inventory, Spells, Character)

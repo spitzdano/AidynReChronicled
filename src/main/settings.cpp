@@ -91,6 +91,7 @@ void aidyn::settings::load(const std::filesystem::path& folder) {
         j["game"]["fast_forward_speed"] = g_game.fast_forward_speed;
         j["game"]["combat_enemy_speed"] = g_game.combat_enemy_speed;
         j["game"]["combat_party_speed"] = g_game.combat_party_speed;
+        j["game"]["varied_battle_starts"] = g_game.varied_battle_starts;
         j["game"]["save_backups"] = g_game.save_backups;
         j["audio"]["enhanced"] = g_audio.enhanced;
         j["audio"]["loudness_db"] = g_audio.loudness_db;
@@ -124,6 +125,8 @@ void aidyn::settings::load(const std::filesystem::path& folder) {
         j["graphics"]["combat_log"] = g_graphics.combat_log;
         j["graphics"]["combat_descriptions"] = g_graphics.combat_descriptions;
         j["graphics"]["damaged_portraits"] = g_graphics.damaged_portraits;
+        j["graphics"]["spell_effects"] = g_graphics.spell_effects;
+        j["graphics"]["field_bars"] = g_graphics.field_bars;
         j["graphics"]["fps_counter"] = g_graphics.fps_counter;
         j["graphics"]["textures"] = g_graphics.textures;
         j["graphics"]["vsync"] = g_graphics.vsync;
@@ -153,6 +156,7 @@ void aidyn::settings::load(const std::filesystem::path& folder) {
         g_game.fast_forward_speed = game.value("fast_forward_speed", g_game.fast_forward_speed);
         g_game.combat_enemy_speed = game.value("combat_enemy_speed", g_game.combat_enemy_speed);
         g_game.combat_party_speed = game.value("combat_party_speed", g_game.combat_party_speed);
+        g_game.varied_battle_starts = game.value("varied_battle_starts", g_game.varied_battle_starts);
         g_game.save_backups = game.value("save_backups", g_game.save_backups);
         const auto& audio = j.value("audio", nlohmann::json::object());
         g_audio.enhanced = audio.value("enhanced", g_audio.enhanced);
@@ -186,6 +190,8 @@ void aidyn::settings::load(const std::filesystem::path& folder) {
         g_graphics.combat_log = gfx.value("combat_log", g_graphics.combat_log);
         g_graphics.combat_descriptions = gfx.value("combat_descriptions", g_graphics.combat_descriptions);
         g_graphics.damaged_portraits = gfx.value("damaged_portraits", g_graphics.damaged_portraits);
+        g_graphics.spell_effects = gfx.value("spell_effects", g_graphics.spell_effects);
+        g_graphics.field_bars = gfx.value("field_bars", g_graphics.field_bars);
         g_graphics.fps_counter = gfx.value("fps_counter", g_graphics.fps_counter);
         g_graphics.textures = gfx.value("textures", g_graphics.textures);
         g_graphics.vsync = gfx.value("vsync", g_graphics.vsync);

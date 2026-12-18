@@ -408,7 +408,7 @@ CONTROLS = [
     ("ctl_party", (("B",), "Party")),
     ("ctl_sneak", (("Z", "+", "LS"), "Sneak")),
     ("ctl_ff", (("L3",), "Fast-forward")),
-    ("ctl_quicksave", (("L",), "Quicksave")),
+    ("ctl_quicksave", (("L",), "Quicksave"), (("R",), "Quick Load")),
     ("ctl_menu", (("START",), "Pause menu"), (("CL",), "Hide this")),
     ("ctl_move", (("LS",), "Move")),
     ("ctl_attack", (("A",), "Attack")),
@@ -583,6 +583,7 @@ IMAGES += [(f"verno_{d}", 6, 9, version_label(str(d), 44)) for d in range(10)]
 # The pause menu's ReChronicled page: its title, each row's name and the values (tinted by the game), and the hints.
 RC_WORDS = [("rc_widescreen", "Widescreen"), ("rc_textures", "Textures"), ("rc_vsync", "VSync"), ("rc_turn_order", "Turn order"),
             ("rc_combat_log", "Combat log"), ("rc_combat_info", "Combat descriptions"), ("rc_damaged_portraits", "Damaged portraits"), ("rc_fps", "FPS counter"),
+            ("rc_spell_effects", "Spell effects"), ("rc_field_bars", "Life bars"),
             ("rc_frame_rate", "Frame rate"), ("rc_fr_60", "60"), ("rc_fr_90", "90"), ("rc_fr_100", "100"),
             ("rc_fr_120", "120"), ("rc_fr_144", "144"), ("rc_fr_175", "175"), ("rc_fr_240", "240"),
             ("rc_fr_unlimited", "Unlimited"),
@@ -598,6 +599,7 @@ RC_WORDS = [("rc_widescreen", "Widescreen"), ("rc_textures", "Textures"), ("rc_v
             ("rc_ws_175", "1.75x"), ("rc_window", "Window"), ("rc_windowed", "Windowed"), ("rc_borderless", "Borderless"),
             ("rc_sound", "Sound"), ("rc_enhanced", "Enhanced"),
             ("rc_combat_speed", "Combat speed"), ("rc_enemy_turns", "Enemy turns"), ("rc_x4", "4x"),
+            ("rc_battle_starts", "Varied battle starts"),
             ("rc_instruments", "Instruments"), ("rc_restored", "Restored"),
             ("rc_anti_aliasing", "Anti-aliasing"), ("rc_supersampling", "Supersampling"), ("rc_x8", "8x"),
             ("rc_resolution", "Resolution"), ("rc_res_auto", "Auto"), ("rc_res_720", "720"), ("rc_res_1080", "1080"),
@@ -668,6 +670,24 @@ IMAGES += bestiary_art.IMAGES  # the bestiary's drawings (art/bestiary), each in
 IMAGES += [("frame_party", hud_frames.FRAME_W, hud_frames.FRAME_W, hud_frames.frame_party),
            ("frame_enemy", hud_frames.FRAME_W, hud_frames.FRAME_W, hud_frames.frame_enemy),
            ("frame_glow", hud_frames.GLOW_W, hud_frames.GLOW_W, hud_frames.frame_glow)]
+
+
+def spell_plate(w, h):
+    """A spell's plate beside a combat column (#85; src/game/patches.cpp, "Spell effects on the combat portraits"): a dark
+    disc 8 texels across with a white rim the game tints (green a buff, red a debuff) and a thin dark edge that keeps it
+    apart from a bright background; the spell's own icon is drawn over it. Centred on texel 4.5, so the last column and
+    row stay clear (the renderer repeats them past the picture's edge)."""
+    yy, xx = (np.mgrid[0:h * SS, 0:w * SS] + 0.5) / SS
+    r = np.hypot(xx - 4.5, yy - 4.5)
+    aa = 1.0 / SS  # a pixel's soft edge
+    img = np.zeros((h * SS, w * SS, 4), np.float32)
+    over(img, rgb("#0a0806"), np.clip((4.25 - r) / aa, 0, 1) * 0.85)
+    over(img, rgb("#100c08"), np.clip((3.85 - r) / aa, 0, 1) * 0.94)
+    over(img, np.ones(3), np.clip((3.85 - r) / aa, 0, 1) * np.clip((r - 3.2) / aa, 0, 1))
+    return img
+
+
+IMAGES += [("fx_plate", 10, 10, spell_plate)]
 
 
 # The pause pages' and menus' titles (the game's own pictures, 32-bit, in its decorative capitals), redrawn like the

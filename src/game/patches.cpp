@@ -50,6 +50,11 @@ void all_props_frame_end();  // "Every prop considered", below
 void heap_trace_frame(uint8_t* rdram);  // "Heap trace", below
 void free_spill_frame(uint8_t* rdram, recomp_context* ctx);  // "Free queue overflow", below
 void combat_log_new_battle();
+gpr column_effects(uint8_t* rdram, recomp_context* ctx, gpr g, gpr widget, gpr p);  // "Spell effects on the combat portraits", below
+gpr message_box_effects(uint8_t* rdram, recomp_context* ctx, gpr g);               // the same
+void spell_icons_forget();                                                          // the same
+gpr field_portrait_extras(uint8_t* rdram, recomp_context* ctx, gpr g, const float (&win)[4][4], float bar_below,
+                          float plate_above);  // "Life bars and spells on the field portraits", below
 void combat_move_log(uint8_t* rdram);  // "Stuck checks per tick", below: AIDYN_COMBAT_MOVE_LOG
 bool combat_log_frame = false;     // aidyn_prompts: in combat this frame, the log to be drawn
 float combat_card_top = 240.0f;    // the combat controls card's top this frame (240: not shown)
@@ -2287,6 +2292,7 @@ extern "C" void aidyn_message_box_begin(uint8_t* rdram, recomp_context* ctx) {
 }
 
 extern "C" void aidyn_message_box_end(uint8_t* rdram, recomp_context* ctx) {
+    ctx->r2 = message_box_effects(rdram, ctx, ctx->r2);  // the acting fighter's spells under its message (#85), where the box was drawn
     for (int k = 0; k < 3; k++) {
         if (heap_pointer(textbox_moved[k])) MEM_H(kTextboxPosX, textbox_moved[k]) = (int16_t)(MEM_H(kTextboxPosX, textbox_moved[k]) - textbox_shift);
         textbox_moved[k] = 0;
@@ -2992,42 +2998,70 @@ void portrait_states_widget(uint8_t* rdram, gpr widget) {
     else portrait_apply(rdram, img, forced, false, 0);
 }
 
-gpr tired_mark(uint8_t* rdram, recomp_context* ctx, gpr g, float x, float y, float w, float fx, float fy);  // below
+gpr tired_mark(uint8_t* rdram, recomp_context* ctx, gpr g, float x, float y, float w, float fx, float fy,
+               uint32_t alpha = 255);  // below
 
 namespace {
     constexpr gpr kHpColorSlot = (gpr)(int32_t)0x80F81780;  // getHPColor's Color32 out (scratch above the game's 15 MB)
+
+    // A member's or fighter's life and stamina (sheet: its CharSheet), as the bars show them.
+    struct Vitals {
+        bool ok = false;
+        uint32_t hp = 0, hp_max = 0, hp_rgb = 0;  // hp_rgb: getHPColor's, 0xRRGGBB00
+        int stam = 0, stam_max = 0;
+        float hpf = 0.0f, stf = 0.0f;              // each filled, 0 to 1
+    };
+
+    Vitals vitals_of(uint8_t* rdram, recomp_context* ctx, gpr sheet) {
+        Vitals v;
+        const gpr stats = heap_pointer(sheet) ? MEM_W(0x18, sheet) : 0;
+        if (!heap_pointer(stats)) return v;
+        v.hp = (uint32_t)call_game(rdram, ctx, Entity__getHPCurrent, (uint32_t)sheet);
+        v.hp_max = (uint32_t)call_game(rdram, ctx, Entity__getHPMax, (uint32_t)sheet) & 0xFF;
+        if (v.hp_max == 0) return v;
+        call_game(rdram, ctx, getHPColor, (uint32_t)kHpColorSlot, (uint32_t)sheet);
+        v.hp_rgb = (uint32_t)MEM_BU(0, kHpColorSlot) << 24 | (uint32_t)MEM_BU(1, kHpColorSlot) << 16 |
+                   (uint32_t)MEM_BU(2, kHpColorSlot) << 8;
+        v.stam = (int)(int32_t)call_game(rdram, ctx, CharStats__getModded, (uint32_t)stats, 5);  // STAT_STAM
+        v.stam_max = std::max<int>(MEM_BU(5, stats), v.stam);  // Base[STAT_STAM]: its most
+        v.hpf = std::clamp((float)v.hp / (float)v.hp_max, 0.0f, 1.0f);
+        v.stf = v.stam_max > 0 ? std::clamp((float)v.stam / (float)v.stam_max, 0.0f, 1.0f) : 0.0f;
+        v.ok = true;
+        return v;
+    }
+
+    // The two bars, life (y hy0..hy1) over stamina (sy0..sy1), from x0 to x1, on a black backing pad_x, pad_y wider;
+    // every alpha taken down to alpha of 255 (the field row's fade). Leaves the flat-colour state on.
+    gpr bar_pair(uint8_t* rdram, gpr g, const Vitals& v, float x0, float x1, float hy0, float hy1, float sy0, float sy1,
+                 float pad_x, float pad_y, uint32_t alpha, float hs, float vs) {
+        auto a = [&](uint32_t rgb, uint32_t al) { return rgb | al * alpha / 255; };
+        g = rect_state(rdram, g);
+        g = rect(rdram, g, x0 - pad_x, hy0 - pad_y, x1 + pad_x, sy1 + pad_y, a(0, 0xB4), hs, vs);  // backing
+        g = rect(rdram, g, x0, hy0, x1, hy1, a(0x26262600, 0xFF), hs, vs);
+        if (v.hpf > 0.0f) g = rect(rdram, g, x0, hy0, x0 + (x1 - x0) * v.hpf, hy1, a(v.hp_rgb, 0xFF), hs, vs);
+        g = rect(rdram, g, x0, sy0, x1, sy1, a(0x26262600, 0xFF), hs, vs);
+        if (v.stf > 0.0f) g = rect(rdram, g, x0, sy0, x0 + (x1 - x0) * v.stf, sy1, a(0x4A9CFF00, 0xFF), hs, vs);
+        return g;
+    }
+
+    bool tired_test() {
+        static const bool test = std::getenv("AIDYN_TIRED_TEST") != nullptr;  // the mark on everyone, to look at it
+        return test;
+    }
 
     gpr column_bars(uint8_t* rdram, recomp_context* ctx, gpr g, gpr widget, gpr p) {
         const gpr combat = MEM_W(0, kCombatP);
         const int ent_index = MEM_BU(0x0A, p);  // cEntIndex
         if (!heap_pointer(combat) || ent_index >= 18) return g;
         const gpr ent = MEM_W(0x52D0 + 4 * ent_index, combat);
-        const gpr sheet = heap_pointer(ent) ? MEM_W(0x40, ent) : 0;
-        const gpr stats = heap_pointer(sheet) ? MEM_W(0x18, sheet) : 0;
-        if (!heap_pointer(stats)) return g;
-        const uint32_t hp = (uint32_t)call_game(rdram, ctx, Entity__getHPCurrent, (uint32_t)sheet);
-        const uint32_t hp_max = (uint32_t)call_game(rdram, ctx, Entity__getHPMax, (uint32_t)sheet) & 0xFF;
-        if (hp_max == 0) return g;
-        call_game(rdram, ctx, getHPColor, (uint32_t)kHpColorSlot, (uint32_t)sheet);
-        const uint32_t hp_rgb = (uint32_t)MEM_BU(0, kHpColorSlot) << 24 | (uint32_t)MEM_BU(1, kHpColorSlot) << 16 |
-                                (uint32_t)MEM_BU(2, kHpColorSlot) << 8;
-        const int stam = (int)(int32_t)call_game(rdram, ctx, CharStats__getModded, (uint32_t)stats, 5);  // STAT_STAM
-        const int stam_max = std::max<int>(MEM_BU(5, stats), stam);  // Base[STAT_STAM]: its most
-        const float hpf = std::clamp((float)hp / (float)hp_max, 0.0f, 1.0f);
-        const float stf = stam_max > 0 ? std::clamp((float)stam / (float)stam_max, 0.0f, 1.0f) : 0.0f;
+        const Vitals v = vitals_of(rdram, ctx, heap_pointer(ent) ? MEM_W(0x40, ent) : 0);
+        if (!v.ok) return g;
         const float x = (int16_t)MEM_HU(kWidgetPosX, widget), y = (int16_t)MEM_HU(kWidgetPosX + 2, widget);
         const float w = MEM_HU(0x74, widget), h = MEM_HU(0x72, widget), fx = w / 23.0f, fy = h / 23.0f;
         const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
-        const float x0 = x + 1.5f * fx, x1 = x + w - 1.5f * fx;
-        const float hy0 = y + h - 4.7f * fy, hy1 = y + h - 2.6f * fy, sy0 = y + h - 2.2f * fy, sy1 = y + h - 1.3f * fy;
-        g = rect_state(rdram, g);
-        g = rect(rdram, g, x0 - 0.6f * fx, hy0 - 0.6f * fy, x1 + 0.6f * fx, sy1 + 0.6f * fy, 0x000000B4, hs, vs);  // backing
-        g = rect(rdram, g, x0, hy0, x1, hy1, 0x262626FF, hs, vs);
-        if (hpf > 0.0f) g = rect(rdram, g, x0, hy0, x0 + (x1 - x0) * hpf, hy1, hp_rgb | 0xFF, hs, vs);
-        g = rect(rdram, g, x0, sy0, x1, sy1, 0x262626FF, hs, vs);
-        if (stf > 0.0f) g = rect(rdram, g, x0, sy0, x0 + (x1 - x0) * stf, sy1, 0x4A9CFFFF, hs, vs);
-        static const bool tired_test = std::getenv("AIDYN_TIRED_TEST") != nullptr;  // the mark on everyone, to look at it
-        if ((stam <= 0 || tired_test) && hp > 0) {
+        g = bar_pair(rdram, g, v, x + 1.5f * fx, x + w - 1.5f * fx, y + h - 4.7f * fy, y + h - 2.6f * fy, y + h - 2.2f * fy,
+                     y + h - 1.3f * fy, 0.6f * fx, 0.6f * fy, 255, hs, vs);
+        if ((v.stam <= 0 || tired_test()) && v.hp > 0) {
             g = tired_mark(rdram, ctx, g, x, y, w, fx, fy);
         }
         return g;
@@ -3065,6 +3099,10 @@ extern "C" void aidyn_combat_widget_end(uint8_t* rdram, recomp_context* ctx) {
                     if (in_fight) g = column_bars(rdram, ctx, g, widget, p);
                     ctx->r2 = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6,
                                                       MEM_HU(kHres1, (gpr)gGfxManager), MEM_HU(kVres1, (gpr)gGfxManager));
+                }
+                // The fighter's spells beside its frame (#85), with or without the redrawn frames.
+                if (in_fight && aidyn::settings::graphics().spell_effects && MEM_HU(0x74, widget) != 0 && heap_pointer(MEM_W(0x6C, widget))) {
+                    ctx->r2 = column_effects(rdram, ctx, ctx->r2, widget, p);
                 }
                 if (in_fight && combat_targeted(rdram, combat, MEM_BU(0x0A, p))) {  // cEntIndex
                     const float x = (int16_t)MEM_HU(kWidgetPosX, widget), y = (int16_t)MEM_HU(kWidgetPosX + 2, widget);
@@ -3376,7 +3414,8 @@ extern "C" void aidyn_sfx_attack_pick(uint8_t* rdram, recomp_context* ctx) {
 // edge lists what the buttons do there (top left in the field; bottom left in combat, clear of the enemies' column).
 // View (N64 C-left; keyboard J) shows and hides it in those two modes and isn't passed to the game there (it only
 // cycled combat targets, which the stick and RT still do), nor is LB (N64 L: it only turns the pause menu's pages; in
-// combat it was a second End turn; in the field it quicksaves); src/main/input.cpp, saved as settings.json
+// combat it was a second End turn; in the field it quicksaves, and a tap of RB asks for a quick load, #85, on the
+// card's line with it); src/main/input.cpp, saved as settings.json
 // graphics.controls_card. Page prompts: the pause pages' arrows (SliderArrowL / LR / R, told apart by their pixels,
 // at the bottom of the page, and the one painted into the map page's background) get LB and RB at the ends they
 // point to. Both are drawn at the end of the frame (Graphics__EndList) with their own
@@ -3447,6 +3486,8 @@ namespace {
     };
     TitleSeen treasure_title;  // this frame (game thread)
     gpr barter_widget = 0;
+    gpr treasure_taken = 0;  // the ItemInstance last taken on this Treasure screen (aidyn_treasure_taken, "Inventory page lists"), or 0
+    bool barter_new = false;  // a WidgetBarter was made since a shop's list was last drawn: a shop (or a treasure screen) has just opened (#85)
     // A shop (the barter screen's invType 0; a treasure pile is invType 1, left as the game draws it): its two lists, Buy (the keeper's
     // stock, WidgetBarter itemWidget +0x80) and Sell (the party's, unk84 +0x84), are drawn by the port as one list with two tabs
     // (list_overlay, "Inventory page lists"). description +0x88 is the one the cursor is in. 0 when no shop is up.
@@ -3967,6 +4008,8 @@ extern "C" void aidyn_doll_lists(gpr lists) {
 // WidgetBarter's constructor (func_8003CB68; s2 = this): the treasure or shop screen just made.
 extern "C" void aidyn_barter_made(gpr widget) {
     barter_widget = widget;
+    barter_new = true;
+    treasure_taken = 0;  // (a new screen: nothing taken on it yet)
 }
 
 // A shop's title (BORG8_TitleBuy, CI8 33x17) over the same panel: the barter hints as a shop's. Placed like the
@@ -4705,6 +4748,7 @@ extern "C" void aidyn_turn_round(int next) {
     if (!next) {
         roll_turn_rank();
         combat_log_new_battle();
+        spell_icons_forget();
     }
 }
 
@@ -5013,8 +5057,29 @@ extern "C" int aidyn_party_row(uint8_t* rdram, recomp_context* ctx) {
         draw_piece(i == 0 && leader.image >= 0 ? leader : slot, slot_x(i), top);
     }
     draw_piece(end_r, slot_x(3) + slot.w, bar_y - end_r.mid);
+    // Life and stamina on the slots' bottom rails, the spells on their top rails (#85): the rails are the slot art's
+    // rows 2 to 5 units under its window and the 7 over it.
+    float win[4][4];
+    for (int i = 0; i < 4; i++) {
+        const float x = slot_x(i);
+        win[i][0] = x + slot.x0, win[i][1] = top + slot.y0, win[i][2] = x + slot.x1, win[i][3] = top + slot.y1;
+    }
+    g = field_portrait_extras(rdram, ctx, g, win, 2.25f, 3.5f);
     ctx->r2 = g;
     return 1;
+}
+
+// DrawParty's return (0x80025C5C, aidyn.us.toml), the game's own row just drawn (g in v0; only reached when the redrawn
+// row above isn't drawn): the life bars and spells (#85) inside its glow frames, under each portrait (x 90 + 38 i,
+// y screen_bottom + 6, 30 square) and over it.
+extern "C" void aidyn_party_row_end(uint8_t* rdram, recomp_context* ctx) {
+    const uint16_t bottom = MEM_HU(0, kScreenBottom);
+    if (bottom >= 0xF0) return;
+    float win[4][4];
+    for (int i = 0; i < 4; i++) {
+        win[i][0] = 90.0f + 38.0f * i, win[i][1] = bottom + 6.0f, win[i][2] = win[i][0] + 30.0f, win[i][3] = bottom + 36.0f;
+    }
+    ctx->r2 = field_portrait_extras(rdram, ctx, ctx->r2, win, 1.25f, 3.6f);
 }
 
 // ---- ReChronicled page ----
@@ -5030,7 +5095,7 @@ extern "C" int aidyn_party_row(uint8_t* rdram, recomp_context* ctx) {
 // it closes, and the game gets no input meanwhile (aidyn::input::set_capture), so nothing it does with a button can
 // reach a list that isn't there. Up / down choose a row, A or left / right change it, B (or Start) goes back. Each
 // change is applied at once and written into settings.json: the sound (audio.enhanced), textures (every pack, HD save pictures, redrawn page
-// words, the HD letters' widths; off: as the N64), vsync, the turn order, the controls card, the other button prompts
+// words, the HD letters' widths; off: as the N64), vsync, the turn order, varied battle starts, the controls card, the other button prompts
 // (menu hints, LB / RB at the page arrows, the party switch), the HUD at the screen
 // edges, the draw distance, smooth walk cycles and the camera's right stick and its directions. The words are
 // make_branding.py's rc_* pictures, tinted with the list's own colours (red-brown; the highlight pulsing brown to
@@ -5226,12 +5291,16 @@ namespace {
             { "rc_walk_speed", nullptr, "walk_speed", nullptr, nullptr, &walk },
             { "rc_combat_speed", nullptr, "combat_party_speed", nullptr, nullptr, &party, nullptr, "rc_on", "rc_off", "game" },
             { "rc_enemy_turns", nullptr, "combat_enemy_speed", nullptr, nullptr, &enemy, nullptr, "rc_on", "rc_off", "game" },
+            { "rc_battle_starts", &game.varied_battle_starts, "varied_battle_starts", nullptr, nullptr, nullptr, nullptr, "rc_on",
+              "rc_off", "game" },
             { "rc_controls_card", &gfx.controls_card, "controls_card", nullptr },
             { "rc_button_prompts", &gfx.button_prompts, "button_prompts", nullptr },
             { "rc_tabbed_lists", &gfx.tabbed_lists, "tabbed_lists", nullptr },
             { "rc_combat_log", &gfx.combat_log, "combat_log", nullptr },
             { "rc_combat_info", &gfx.combat_descriptions, "combat_descriptions", nullptr },
             { "rc_damaged_portraits", &gfx.damaged_portraits, "damaged_portraits", nullptr },
+            { "rc_field_bars", &gfx.field_bars, "field_bars", nullptr },
+            { "rc_spell_effects", &gfx.spell_effects, "spell_effects", nullptr },
             { "rc_smooth_loops", &gfx.smooth_animation_loops, "smooth_animation_loops", nullptr },
             { "rc_stick_camera", &gfx.right_stick_camera, "right_stick_camera", nullptr },
             { "rc_camera_sensitivity", nullptr, "camera_sensitivity", nullptr, nullptr, &camera_sensitivity },
@@ -5689,7 +5758,8 @@ namespace {
             "The Menu page's Display and ReChronicled entries hold this edition's options: widescreen, the new "
             "textures, the draw distance, the turn order and more. Each change takes effect at once." } },
         { "Saving", {
-            "Press LB while walking about to quicksave. The game also saves by itself when you arrive in another "
+            "Press LB while walking about to quicksave, and RB twice to load the newest quicksave or autosave (what "
+            "you haven't saved is lost). The game also saves by itself when you arrive in another "
             "area and after every ten minutes of walking about, keeping the last two of these autosaves.",
             "Quick Load on the Menu page loads the newest quicksave or autosave; Continue on the title screen loads "
             "your newest save of any kind. They are kept apart from the Controller Pak, which still holds the saves "
@@ -6102,8 +6172,14 @@ gpr draw_combat_log(uint8_t* rdram, recomp_context* ctx, gpr g, float card_top, 
     const float height = shown * kLogLine + 2 * kLogPad;
     float bottom = corner ? 240.0f - kMargin : kMessageTop - 3.0f;
     bottom = std::min(bottom, card_top - 3.0f);
-    // Above the message box it starts right of the enemies' column (portraits and bars, x 21 to 50), clear of it.
-    const float x0 = corner ? kMargin : 53.0f, y0 = bottom - height;
+    // Above the message box it starts right of the enemies' column (portraits and bars, x 21 to 50), clear of it, and
+    // with Spell effects on clear of the spells' plates beside the column too (two columns of them, to x 70, #85). The log's x is from the
+    // screen's left edge (hud_begin), but with a wide picture and the HUD not at the edges the column stays in the
+    // middle 4:3, so the plates' clearance takes that 4:3's offset too: the 4th enemy's lowest plate and its tab reach
+    // down past the log's top (#85).
+    const auto& gfx = aidyn::settings::graphics();
+    const float column_x = !hud_wide() && gfx.aspect != aidyn::settings::Aspect::Original ? picture_extra() : 0.0f;
+    const float x0 = corner ? kMargin : gfx.spell_effects ? 71.0f + column_x : 53.0f, y0 = bottom - height;
     const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
     g = hud_begin(rdram, g, false);
     g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
@@ -6293,7 +6369,7 @@ extern "C" gpr aidyn_hp_parts_end(uint8_t* rdram, recomp_context* ctx, gpr g) {
 // 15% more damage, hits 10 to 20% weaker (CombatEntity's damage formulas) and can't cast, so its portrait gets a small
 // light-blue "zZ" at its top right (the game's letters, small capitals, with the combat log's soft shadow) while its
 // stamina is 0 and it is still standing. Drawn with the portrait's own HUD alignment, after its bars.
-gpr tired_mark(uint8_t* rdram, recomp_context* ctx, gpr g, float x, float y, float w, float fx, float fy) {
+gpr tired_mark(uint8_t* rdram, recomp_context* ctx, gpr g, float x, float y, float w, float fx, float fy, uint32_t alpha) {
     const gpr font = MEM_W(0, kFontPtr);
     if (!heap_pointer(font)) return g;
     const float scale = 0.5f * fy;
@@ -6306,12 +6382,434 @@ gpr tired_mark(uint8_t* rdram, recomp_context* ctx, gpr g, float x, float y, flo
     float tw = 0.0f;
     for (char c : mark) tw += letter_advance(rdram, ctx, font, c, scale);
     const float tx = x + w - tw - 2.0f * fx, ty = y + 1.2f * fy;
-    MEM_W(0x1C, font) = (int32_t)0x101830C8u;  // the shadow, a little down and right
+    MEM_W(0x1C, font) = (int32_t)(0x10183000u | 0xC8u * alpha / 255);  // the shadow, a little down and right
     print_text(rdram, ctx, font, g, mark, tx + 0.7f, ty + 0.7f, scale);
-    MEM_W(0x1C, font) = (int32_t)0x9CCBFFFFu;
+    MEM_W(0x1C, font) = (int32_t)(0x9CCBFF00u | alpha);
     print_text(rdram, ctx, font, g, mark, tx, ty, scale);
     font_restore(rdram, font, st);
     return g;
+}
+
+// ---- Spell effects on the combat portraits (#85) ----
+// The spells on each fighter, as spitzdano picked from the mock-ups (build/issue85-suggestions/mockups/combat-buffs: the
+// side icons together with the card list). A CharSheet keeps them in effects (+0x34, 15 Temp_enchant*: the spell's place
+// in the spell database +0, its school +2, the time left +8 in frames, 0xFFFFFFFF for one that lasts). In a fight that
+// time goes down 10 seconds (600 frames) as each round begins (TempEnchant::IncTimer, from Entity::IncEffects), and a
+// spell whose time is 0 stays the whole round, cleared only as the next one begins. So the rounds left, this one
+// counted, are the timer / 600 rounded up, plus 1: "1" is its last round, never shown as one that lasts (#85).
+//  - Beside each of the big combat slots (the four a side the game gives portraits: from the fifth enemy on it shows a
+//    small marker, combat_gui_init_2, which gets none), outside the frame toward the screen's middle: a round dark plate
+//    per spell (the branding image fx_plate), its rim green for a buff and red for a debuff, the spell's symbol on it and
+//    the rounds left on a small dark tab at its outer lower corner. Up to six places, three down the slot and a second
+//    column of three beside them (spitzdano: "up to 6 effects per portrait"): with seven or more spells the sixth is "+n". Only for a fighter still in the fight (the CombatPortrait's state 2 or 3, as the bars) and once its
+//    portrait has reached its slot (not while it flies in), drawn with the portrait's own HUD alignment.
+//  - On the turn's message box, under "<name> begins action": the acting fighter's spells, one a line (the symbol, the
+//    spell's name, the rounds left in green or red), in the combat log's letters, four lines at most (the fourth "+n
+//    more" for five or more), fading with the message's text. Web of Starlight's count is a most:
+//    each round a Strength check may clear it early (entity.cpp), so it reads "at most".
+// Buff or debuff goes by the spell's target in the spell database (SpellRAM +0x1E: Party, or outside combat, a buff; an
+// enemy, an area or the battlefield a debuff), not by its symbol: Haste and Exhaustion share one, Stamina and Weakness
+// another. The symbol is the game's own (SpellDB::GetIcon's kind, iconDictSpellSymbol's BORG8_IconSpellN), loaded once
+// a fight and freed with the combat HUD (combatgui_free, aidyn.us.toml), drawn with Borg8_DrawSimple so the redrawn art
+// pack paints it; its shade is the school's colour (kSchoolColours) taken 40% toward white, as the shade multiplies and
+// Necromancy's purple and Star's blue left the symbols too dark. settings.json graphics.spell_effects (the ReChronicled
+// page's Spell effects). AIDYN_EFFECTS_TEST=1 gives every fighter without spells some made-up ones, to look at them.
+extern "C" void borg8_free(uint8_t* rdram, recomp_context* ctx);
+
+namespace {
+    constexpr gpr kSpellDb = (gpr)(int32_t)0x800E2B30;  // gSpellDBp: count +0, SpellRAM* +0x10 (0x26 each: name +2, school +0x1A, target +0x1E)
+    constexpr int kEffects = 0x34, kEffectSlots = 15;   // CharSheet.effects, MAGIC_FXMAX
+    constexpr uint32_t kRoundFrames = 600, kLasts = 0xFFFFFFFFu;
+    constexpr int kWebOfStarlight = 57;
+    // SpellDB::GetIcon (spelldb.cpp): each spell's symbol, by its place in the database (SpellEnum); the spells it leaves
+    // out (Detecting Traps, Opening, the phases, Stealth) get its 0.
+    constexpr uint8_t kSpellSymbol[59] = {
+        0, 7, 4, 1, 6, 3, 0, 0, 0, 5, 7, 5, 3, 6, 6, 6, 6, 6, 0, 5,   // Immolation .. Endurance
+        0, 6, 3, 5, 0, 2, 3, 6, 0, 2, 5, 5, 3, 3, 8, 1, 0, 4, 4, 4,   // Opening .. vs. Naming
+        4, 4, 4, 4, 4, 4, 5, 2, 1, 0, 0, 5, 3, 8, 2, 0, 3, 8, 0 };    // vs. Necromancy .. Whitefire
+    // iconDictSpellSymbol (menuimages.cpp): a symbol's picture, BORG8_IconSpell0..8 (0x1AA..0x1B2).
+    constexpr uint16_t kSymbolBorg[9] = { 0x1B1, 0x1AB, 0x1AE, 0x1AC, 0x1AA, 0x1AD, 0x1AF, 0x1B0, 0x1B2 };
+    gpr spell_icons[9] = {};
+    gpr field_spell_icons[9] = {};  // the field row's own (#85): loaded while walking, freed with the walk's HUD (below)
+    constexpr uint32_t kBuffRim = 0x86D45EFF, kDebuffRim = 0xE2463AFF;
+    constexpr uint32_t kBuffWords = 0xA8E08C, kDebuffWords = 0xF29A88, kSpellNameInk = 0xD8D6CC;
+
+    struct SpellEffect {
+        int spell;
+        int school;    // 0 to 5 (4: none)
+        bool buff;
+        int rounds;    // left, this one counted (1: its last); -1 for one that lasts (or past any fight: a field spell's hours)
+        std::string name;
+    };
+
+    gpr spell_icon(uint8_t* rdram, recomp_context* ctx, int spell, gpr (&cache)[9] = spell_icons) {
+        const int kind = spell >= 0 && spell < (int)std::size(kSpellSymbol) ? kSpellSymbol[spell] : 0;
+        if (!heap_pointer(cache[kind])) {
+            cache[kind] = (gpr)(int32_t)call_game(rdram, ctx, loadBorg8, kSymbolBorg[kind]);
+        }
+        return cache[kind];
+    }
+
+    // The shade a symbol is drawn with: its school's colour, 40% toward white (none: white).
+    void spell_shade(int school, uint32_t rgb[3]) {
+        for (int k = 0; k < 3; k++) {
+            const uint32_t c = school >= 0 && school < 6 && school != 4 ? kSchoolColours[school][k] : 255;
+            rgb[k] = c + (255 - c) * 2 / 5;
+        }
+    }
+
+    // The fighter's spells (sheet: its CharSheet), in the order the sheet keeps them. index and party only for the test.
+    std::vector<SpellEffect> spell_effects_of(uint8_t* rdram, gpr sheet, int index, bool party) {
+        std::vector<SpellEffect> out;
+        const gpr db = MEM_W(0, kSpellDb);
+        const gpr spells = heap_pointer(db) ? MEM_W(0x10, db) : 0;
+        const gpr list = heap_pointer(sheet) ? MEM_W(kEffects, sheet) : 0;
+        if (!heap_pointer(spells) || !heap_pointer(list)) return out;
+        const uint32_t count = MEM_BU(0, db);
+        auto add = [&](uint32_t spell, uint32_t school, uint32_t timer) {
+            if (spell >= count) return;
+            const gpr rec = spells + 0x26 * spell;
+            SpellEffect e;
+            e.spell = (int)spell;
+            e.school = (int)(school < 6 ? school : MEM_BU(0x1A, rec));
+            e.buff = MEM_BU(0x1E, rec) <= 1;  // MTarget_Field, MTarget_Party
+            // Timer 0 is still on for this round, cleared as the next begins (IncTimer), so this round counts too (#85).
+            e.rounds = timer == kLasts || timer > 98 * kRoundFrames ? -1 : (int)((timer + kRoundFrames - 1) / kRoundFrames) + 1;
+            for (int k = 0; k < 24; k++) {
+                const char c = (char)MEM_B(2 + k, rec);
+                if (c == 0) break;
+                e.name += c;
+            }
+            out.push_back(e);
+        };
+        for (int i = 0; i < kEffectSlots; i++) {
+            const gpr e = MEM_W(4 * i, list);
+            if (heap_pointer(e)) add(MEM_BU(0, e), MEM_BU(2, e), (uint32_t)MEM_W(8, e));
+        }
+        static const bool test = std::getenv("AIDYN_EFFECTS_TEST") != nullptr;
+        if (test && out.empty()) {
+            // Air Shield, Strength, Haste, Dexterity; Weakness, Clumsiness, Exhaustion, Poison (lasting), Web of Starlight.
+            constexpr int kBuffs[4][2] = { { 3, 7 }, { 10, 5 }, { 30, 4 }, { 51, 6 } };
+            constexpr int kDebuffs[5][2] = { { 22, 4 }, { 52, 3 }, { 31, 2 }, { 36, -1 }, { kWebOfStarlight, 2 } };
+            const int n = (2 * index + 1) % 9;  // 0 to 8 a fighter: the six places and the "+n" (#85)
+            for (int k = 0; k < n; k++) {
+                const int* s = party ? kBuffs[k % 4] : kDebuffs[k % 5];
+                add((uint32_t)s[0], 6, s[1] < 0 ? kLasts : (uint32_t)(s[1] - 1) * kRoundFrames);  // shows s[1] rounds
+            }
+        }
+        return out;
+    }
+
+    float effect_text_width(uint8_t* rdram, recomp_context* ctx, gpr font, const std::string& text, float scale) {
+        float w = 0.0f;
+        for (char c : text) w += letter_advance(rdram, ctx, font, c, scale);
+        return w;
+    }
+}
+
+// The plates beside a combat column's portrait (widget; p its CombatPortrait), after its frame and bars, with its alignment.
+gpr column_effects(uint8_t* rdram, recomp_context* ctx, gpr g, gpr widget, gpr p) {
+    const gpr combat = MEM_W(0, kCombatP), blips = MEM_W(0, kCombatRadarBlips), font = MEM_W(0, kFontPtr);
+    const int index = MEM_BU(0x0A, p), blip = MEM_BU(0x10, p);  // cEntIndex, blipIndex
+    if (!heap_pointer(combat) || !heap_pointer(blips) || !heap_pointer(font) || index >= 18 || blip == 0xFF) return g;
+    // A big slot (23 units square; a small marker is 11 by 10) that the portrait has reached (CombatRadarBlip: y +6, width +8).
+    const gpr slot = blips + blip * 0x18;
+    const int slot_y = (int16_t)MEM_H(6, slot), slot_w = (int16_t)MEM_H(8, slot);
+    const float x = (int16_t)MEM_HU(kWidgetPosX, widget), y = (int16_t)MEM_HU(kWidgetPosX + 2, widget);
+    const float w = MEM_HU(0x74, widget), h = MEM_HU(0x72, widget);
+    if (slot_w < 20 || std::fabs(w - (float)slot_w) > 0.5f || std::fabs(y - (float)slot_y) > 1.0f) return g;
+    const gpr ent = MEM_W(kCombatEnts + 4 * index, combat);
+    const gpr sheet = heap_pointer(ent) ? MEM_W(kCharSheet, ent) : 0;
+    const std::vector<SpellEffect> all = spell_effects_of(rdram, sheet, index, index < MEM_BU(kPartyCount, combat));
+    if (all.empty()) return g;
+    const bool right = combat_right(rdram, widget);  // the party's column: the plates go left of it
+    // Up to six places, three down the slot and a second column of three beside the first (spitzdano, #85: "up to 6
+    // effects per portrait"); with seven or more the sixth is "+n".
+    constexpr size_t kRows = 3, kPlaces = 6;
+    const size_t shown = all.size() <= kPlaces ? all.size() : kPlaces - 1;
+    const int more = (int)(all.size() - shown);
+    const float fx = w / 23.0f, fy = h / 23.0f;
+    const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
+    // A plate 7.4 units across, 8.2 apart (three fill the slot's 23 and leave a gap before the next one's), 0.8 out from
+    // the frame (4 units round the portrait: the redrawn frame's edge, or the game's own bar beside it).
+    const float d = 7.4f * fy, pitch = 8.2f * fy, k = d / 8.0f;  // k: units a texel of fx_plate (8 texels across)
+    // The second column 2.2 units past the first: a count's tab reaches only 1.2 past its own plate.
+    const float cx0 = right ? x - 4.0f * fx - 0.8f * fx - d / 2.0f : x + w + 4.0f * fx + 0.8f * fx + d / 2.0f;
+    const float col_pitch = (right ? -1.0f : 1.0f) * (d + 2.2f * fy);
+    auto cxn = [&](size_t n) { return cx0 + col_pitch * (float)(n / kRows); };
+    auto cy = [&](size_t n) { return y + d / 2.0f + pitch * (float)(n % kRows); };
+    const int plate = branding_index("fx_plate");
+    if (plate >= 0) {
+        copy_branding(rdram);
+        for (size_t n = 0; n < shown; n++) {
+            g = tinted_image_state(rdram, g, all[n].buff ? kBuffRim : kDebuffRim);
+            g = draw_rgba16(rdram, g, (size_t)plate, (cxn(n) - 4.5f * k) * hs, (cy(n) - 4.5f * k) * vs, k * hs, k * vs);
+        }
+    }
+    g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                MEM_HU(kVres1, (gpr)gGfxManager));
+    for (size_t n = 0; n < shown; n++) {
+        const gpr icon = spell_icon(rdram, ctx, all[n].spell);
+        if (!heap_pointer(icon) || MEM_HU(0x0A, icon) == 0 || MEM_HU(0x0C, icon) == 0) continue;
+        uint32_t c[3];
+        spell_shade(all[n].school, c);
+        const float s = 0.74f * d;
+        g = (gpr)(int32_t)call_game_stack(rdram, ctx, Borg8_DrawSimple, (uint32_t)g, (uint32_t)icon, f32_bits(cxn(n) - s / 2.0f),
+                                          f32_bits(cy(n) - s / 2.0f),
+                                          { f32_bits(s / MEM_HU(0x0A, icon)), f32_bits(s / MEM_HU(0x0C, icon)), c[0], c[1], c[2], 255 });
+    }
+    // The tabs: each count at its plate's outer lower corner, and "+n" in the sixth place (rect_state, then the letters).
+    const FontState st = font_save(rdram, font);
+    call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+    constexpr float kCountScale = 0.52f, kTabH = 4.6f;
+    struct Tab { float x0, y0, x1, y1; std::string text; bool badge; };
+    std::vector<Tab> tabs;
+    for (size_t n = 0; n < shown; n++) {
+        if (all[n].rounds <= 0) continue;  // lasts: no count
+        const std::string t = std::to_string(all[n].rounds);
+        const float tw = effect_text_width(rdram, ctx, font, t, kCountScale * fy) + 1.6f;
+        const float y1 = cy(n) + d / 2.0f + 0.4f;
+        const float cx = cxn(n);
+        const float x0 = std::round(right ? cx - d / 2.0f - 1.2f : cx + d / 2.0f + 1.2f - tw);
+        tabs.push_back({ x0, y1 - kTabH, x0 + tw, y1, t, false });
+    }
+    if (more > 0) {
+        const std::string t = "+" + std::to_string(more);
+        const float tw = effect_text_width(rdram, ctx, font, t, kCountScale * fy) + 2.0f;
+        const float x0 = std::round(cxn(shown) - tw / 2.0f), y0 = cy(shown) - 2.7f;
+        tabs.push_back({ x0, y0, x0 + tw, y0 + 5.4f, t, true });
+    }
+    g = rect_state(rdram, g);
+    for (const Tab& t : tabs) {
+        if (t.badge) {
+            g = rect(rdram, g, t.x0, t.y0, t.x1, t.y1, 0x6B5A3AFF, hs, vs);  // its edge
+            g = rect(rdram, g, t.x0 + 0.4f, t.y0 + 0.4f, t.x1 - 0.4f, t.y1 - 0.4f, 0x0E0A07F0, hs, vs);
+        } else {
+            g = rect(rdram, g, t.x0, t.y0, t.x1, t.y1, 0x0A0704EB, hs, vs);
+        }
+    }
+    g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                MEM_HU(kVres1, (gpr)gGfxManager));
+    for (const Tab& t : tabs) {
+        MEM_W(0x1C, font) = (int32_t)(t.badge ? 0xF0E6CCFFu : 0xFFF2D2FFu);
+        print_text(rdram, ctx, font, g, t.text, t.x0 + (t.badge ? 1.0f : 0.8f), t.y0 + (t.badge ? 0.9f : 0.5f), kCountScale * fy);
+    }
+    font_restore(rdram, font, st);
+    return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                   MEM_HU(kVres1, (gpr)gGfxManager));
+}
+
+// The card list: after the turn's message box is drawn (aidyn_message_box_end, the box's portrait and text still moved
+// by message_shift), the acting fighter's spells under its "<name> begins action".
+gpr message_box_effects(uint8_t* rdram, recomp_context* ctx, gpr g) {
+    if (!aidyn::settings::graphics().spell_effects) return g;
+    const gpr combat = MEM_W(0, kCombatP), box = MEM_W(0, (gpr)(int32_t)0x800E3160), font = MEM_W(0, kFontPtr);  // gWidgetCombatTextboxP
+    const gpr ent = heap_pointer(combat) ? MEM_W(kCurrentEnt, combat) : 0;
+    const gpr text_w = heap_pointer(box) ? MEM_W(0x7C, box) : 0;  // WidgetCinematicText's WidgetText
+    if (!heap_pointer(ent) || !heap_pointer(text_w) || !heap_pointer(font)) return g;
+    const gpr sub = MEM_W(0x40, text_w), str = heap_pointer(sub) ? MEM_W(0, sub) : 0;  // its substruct: str +0
+    if (!heap_pointer(str)) return g;
+    std::string text;
+    for (int k = 0; k < 80; k++) {
+        const char c = (char)MEM_B(k, str);
+        if (c == 0) break;
+        text += c;
+    }
+    static const std::string kBegins = " begins action";  // COMBATSTRING_XsTurn, "%s begins action"
+    if (text.size() <= kBegins.size() || text.compare(text.size() - kBegins.size(), kBegins.size(), kBegins) != 0) return g;
+    if (MEM_BU(0x5B, text_w) == 0) return g;  // the text hidden (BaseWidget.col: its alpha; 200 while shown)
+    // Fades in and out with the text it sits under, full at the text's 200 (#85).
+    const uint32_t alpha = std::min<uint32_t>(255, MEM_BU(0x5B, text_w) * 255u / 200u);
+    int index = 0;
+    const int ents = std::min<int>(MEM_BU(kEntCount, combat), kMaxEnts);
+    while (index < ents && MEM_W(kCombatEnts + 4 * index, combat) != (int32_t)ent) index++;
+    const std::vector<SpellEffect> all = spell_effects_of(rdram, MEM_W(kCharSheet, ent), index, index < MEM_BU(kPartyCount, combat));
+    if (all.empty()) return g;
+    // Four lines fit under the message, above the screen's bottom; past that the fourth says how many more.
+    const size_t lines = all.size() <= 4 ? all.size() : 3;
+    const float tx = (int16_t)MEM_HU(kWidgetPosX, text_w), ty = (int16_t)MEM_HU(kWidgetPosX + 2, text_w);
+    const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
+    constexpr float kFirst = 11.0f, kPitch = 8.0f, kPlate = 6.2f, kNameX = 8.5f;
+    auto row = [&](size_t n) { return ty + kFirst + kPitch * (float)n; };  // a line's top
+    const float k = kPlate / 8.0f, pcx = tx + 2.4f;
+    auto pcy = [&](size_t n) { return row(n) + 0.62f * 3.6f; };  // the middle of the letters' capitals
+    const int plate = branding_index("fx_plate");
+    if (plate >= 0) {
+        copy_branding(rdram);
+        for (size_t n = 0; n < lines; n++) {
+            g = tinted_image_state(rdram, g, ((all[n].buff ? kBuffRim : kDebuffRim) & 0xFFFFFF00u) | alpha);
+            g = draw_rgba16(rdram, g, (size_t)plate, (pcx - 4.5f * k) * hs, (pcy(n) - 4.5f * k) * vs, k * hs, k * vs);
+        }
+    }
+    g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                MEM_HU(kVres1, (gpr)gGfxManager));
+    for (size_t n = 0; n < lines; n++) {
+        const gpr icon = spell_icon(rdram, ctx, all[n].spell);
+        if (!heap_pointer(icon) || MEM_HU(0x0A, icon) == 0 || MEM_HU(0x0C, icon) == 0) continue;
+        uint32_t c[3];
+        spell_shade(all[n].school, c);
+        const float s = 0.74f * kPlate;
+        g = (gpr)(int32_t)call_game_stack(rdram, ctx, Borg8_DrawSimple, (uint32_t)g, (uint32_t)icon, f32_bits(pcx - s / 2.0f),
+                                          f32_bits(pcy(n) - s / 2.0f),
+                                          { f32_bits(s / MEM_HU(0x0A, icon)), f32_bits(s / MEM_HU(0x0C, icon)), c[0], c[1], c[2], alpha });
+    }
+    const FontState st = font_save(rdram, font);
+    call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+    for (int pass = 0; pass < 2; pass++) {  // the combat log's soft shadow first, a little down and right
+        const float d = pass == 0 ? 0.6f : 0.0f;
+        auto ink = [&](uint32_t rgb) { MEM_W(0x1C, font) = (int32_t)(pass == 0 ? (0x10183000u | (alpha * 3 / 4)) : (rgb << 8 | alpha)); };
+        for (size_t n = 0; n < lines; n++) {
+            const SpellEffect& e = all[n];
+            ink(kSpellNameInk);
+            float x = print_text(rdram, ctx, font, g, e.name, tx + kNameX + d, row(n) + d, kLogScale);
+            if (e.rounds <= 0) continue;
+            std::string count = std::to_string(e.rounds) + (e.rounds == 1 ? " round" : " rounds");
+            if (e.spell == kWebOfStarlight) count += " at most";
+            ink(e.buff ? kBuffWords : kDebuffWords);
+            print_text(rdram, ctx, font, g, count, x + 3.5f, row(n) + d, kLogScale);
+        }
+        if (lines < all.size()) {
+            ink(kLogInk);
+            print_text(rdram, ctx, font, g, "+" + std::to_string(all.size() - lines) + " more", tx + kNameX + d, row(lines) + d,
+                       kLogScale);
+        }
+    }
+    font_restore(rdram, font, st);
+    return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                   MEM_HU(kVres1, (gpr)gGfxManager));
+}
+
+// A new battle (aidyn_turn_round): icons from a fight whose HUD was never freed are dropped, not freed (its heap is gone).
+void spell_icons_forget() {
+    for (gpr& icon : spell_icons) icon = 0;
+}
+
+extern "C" void aidyn_spell_icons_free(uint8_t* rdram, recomp_context* ctx) {
+    for (gpr& icon : spell_icons) {
+        if (heap_pointer(icon)) call_game(rdram, ctx, borg8_free, (uint32_t)icon);
+        icon = 0;
+    }
+}
+
+// ---- Life bars and spells on the field portraits (#85) ----
+// While walking about, each member's life and stamina and the spells on them show on the party row, as spitzdano picked
+// from the mock-ups (build/issue85-suggestions/mockups/field-bars, field-all-always: the bars always on, "I find that very
+// handy", with the spells). The bars and plates cover no pixel of a portrait, so the damaged pictures still tell most of
+// it; only combat's zZ sits on the portrait, at its top right as in combat.
+//  - On the frame's bottom rail under each portrait: life (getHPColor, as in combat) over a blue stamina bar on a black
+//    backing, combat's bars (bar_pair) at the rail's size: life 1.25 units, stamina 1, a quarter unit apart, 1.5 in from
+//    the window's sides. Combat's zZ (tired_mark) at the portrait's top right while stamina is 0. settings.json
+//    graphics.field_bars (the ReChronicled page's Life bars).
+//  - On the frame's top rail above each portrait: the spells on them as the combat columns' plates (fx_plate, its rim
+//    green or red, the symbol in its school's shade), from the window's right corner leftward: three at most, then a
+//    smaller gold-rimmed "+n" for the rest. No rounds count: outside a fight the time goes by the clock, not in rounds.
+//    graphics.spell_effects, as in combat.
+// With the redrawn row (aidyn_party_row) they sit on its slots' rails. With the game's own row (textures off, F2, or no
+// art pack) they go under and above each portrait inside the game's glow frame (0.8 of PortraitHighlight's 52: 41.6 units
+// square at x 84 + 38 i, y screen_bottom; the portrait 30 square, 6 in), drawn after it (DrawParty's return, below). Both
+// slide with the row and fade with the screen; the game doesn't draw the row in menus, dialogue or cutscenes, so neither
+// shows there. The row stays in the middle 4:3 with hud_at_edges, as the game's own does. The symbols are the field's own
+// copies (field_spell_icons), freed with the walk's HUD (Portraits::FreeBorder's entry, aidyn.us.toml).
+namespace {
+    // A member's plates: the first centred at (cx, cy), the rest leftward.
+    gpr field_plates(uint8_t* rdram, recomp_context* ctx, gpr g, const std::vector<SpellEffect>& all, float cx0, float cy,
+                     uint32_t alpha, float hs, float vs) {
+        if (all.empty()) return g;
+        constexpr float d = 7.0f, pitch = 8.25f, k = d / 8.0f;     // k: units a texel of fx_plate (8 texels across)
+        constexpr float chip = 0.85f * d, kc = chip / 8.0f;        // the "+n" chip, a little smaller
+        constexpr uint32_t kChipRim = 0xC9A45C00u;
+        const size_t shown = std::min<size_t>(all.size(), 3);
+        const int more = (int)(all.size() - shown);
+        auto cx = [&](size_t n) { return cx0 - pitch * (float)n; };
+        const float chip_cx = cx(shown) + 0.8f;
+        const int plate = branding_index("fx_plate");
+        if (plate >= 0) {
+            copy_branding(rdram);
+            for (size_t n = 0; n < shown; n++) {
+                g = tinted_image_state(rdram, g, ((all[n].buff ? kBuffRim : kDebuffRim) & 0xFFFFFF00u) | alpha);
+                g = draw_rgba16(rdram, g, (size_t)plate, (cx(n) - 4.5f * k) * hs, (cy - 4.5f * k) * vs, k * hs, k * vs);
+            }
+            if (more > 0) {
+                g = tinted_image_state(rdram, g, kChipRim | alpha);
+                g = draw_rgba16(rdram, g, (size_t)plate, (chip_cx - 4.5f * kc) * hs, (cy - 4.5f * kc) * vs, kc * hs, kc * vs);
+            }
+        }
+        g = (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                    MEM_HU(kVres1, (gpr)gGfxManager));
+        for (size_t n = 0; n < shown; n++) {
+            const gpr icon = spell_icon(rdram, ctx, all[n].spell, field_spell_icons);
+            if (!heap_pointer(icon) || MEM_HU(0x0A, icon) == 0 || MEM_HU(0x0C, icon) == 0) continue;
+            uint32_t c[3];
+            spell_shade(all[n].school, c);
+            const float s = 0.74f * d;
+            g = (gpr)(int32_t)call_game_stack(rdram, ctx, Borg8_DrawSimple, (uint32_t)g, (uint32_t)icon, f32_bits(cx(n) - s / 2.0f),
+                                              f32_bits(cy - s / 2.0f),
+                                              { f32_bits(s / MEM_HU(0x0A, icon)), f32_bits(s / MEM_HU(0x0C, icon)), c[0], c[1], c[2],
+                                                alpha });
+        }
+        const gpr font = MEM_W(0, kFontPtr);
+        if (more > 0 && heap_pointer(font)) {
+            constexpr float kScale = 0.52f;  // the combat badge's
+            const FontState st = font_save(rdram, font);
+            call_game(rdram, ctx, Font__SetFace, (uint32_t)font, kMainFont);
+            const std::string t = "+" + std::to_string(more);
+            const float tw = effect_text_width(rdram, ctx, font, t, kScale);
+            MEM_W(0x1C, font) = (int32_t)(0xF0E6CC00u | alpha);
+            print_text(rdram, ctx, font, g, t, chip_cx - tw / 2.0f + 0.15f, cy - 1.8f, kScale);
+            font_restore(rdram, font, st);
+        }
+        return g;
+    }
+}
+
+// win: each place's portrait window (x0, y0, x1, y1, units); the bars start bar_below under its bottom and the plates are
+// centred plate_above over its top. Ends in the 2D images' state.
+gpr field_portrait_extras(uint8_t* rdram, recomp_context* ctx, gpr g, const float (&win)[4][4], float bar_below,
+                          float plate_above) {
+    const auto& gfx = aidyn::settings::graphics();
+    if (!gfx.field_bars && !gfx.spell_effects) return g;
+    const float bright = std::clamp(read_f32(rdram, (gpr)kGlobals + 0x2040), 0.0f, 1.0f);
+    const uint32_t alpha = (uint32_t)std::lround(255.0f * bright);
+    if (alpha == 0) return g;  // faded out (as when the walk's HUD is freed)
+    const gpr party = MEM_W(0, (gpr)(int32_t)0x800D9684);  // gGlobals.party: Members[0..3], its size +0x24
+    if (!heap_pointer(party)) return g;
+    const float hs = MEM_HU(kHres1, (gpr)gGfxManager) / 320.0f, vs = MEM_HU(kVres1, (gpr)gGfxManager) / 240.0f;
+    const uint32_t size = std::min<uint32_t>(MEM_BU(0x24, party), 4);
+    bool drawn = false;
+    for (uint32_t i = 0; i < size; i++) {
+        const gpr sheet = MEM_W(4 * i, party);
+        if (!heap_pointer(sheet)) continue;
+        const float x0 = win[i][0], y0 = win[i][1], x1 = win[i][2], y1 = win[i][3], w = x1 - x0, f = w / 23.0f;
+        if (gfx.field_bars) {
+            const Vitals v = vitals_of(rdram, ctx, sheet);
+            if (v.ok) {
+                const float ly = y1 + bar_below;
+                g = bar_pair(rdram, g, v, x0 + 1.5f, x1 - 1.5f, ly, ly + 1.25f, ly + 1.5f, ly + 2.5f, 0.25f, 0.25f, alpha, hs, vs);
+                if ((v.stam <= 0 || tired_test()) && v.hp > 0) {
+                    g = tired_mark(rdram, ctx, g, x0, y0, w, f, f, alpha);
+                }
+                drawn = true;
+            }
+        }
+        if (gfx.spell_effects) {
+            const std::vector<SpellEffect> all = spell_effects_of(rdram, sheet, (int)i, true);
+            if (!all.empty()) {
+                g = field_plates(rdram, ctx, g, all, x1 - 3.75f, y0 - plate_above, alpha, hs, vs);
+                drawn = true;
+            }
+        }
+    }
+    if (!drawn) return g;
+    return (gpr)(int32_t)call_game(rdram, ctx, borg8DlistInit, (uint32_t)g, 6, MEM_HU(kHres1, (gpr)gGfxManager),
+                                   MEM_HU(kVres1, (gpr)gGfxManager));
+}
+
+// Portraits::FreeBorder's entry (clear_HUD_elements: the walk's HUD goes, for a fight, a cutscene, a load or the title).
+extern "C" void aidyn_field_spell_icons_free(uint8_t* rdram, recomp_context* ctx) {
+    for (gpr& icon : field_spell_icons) {
+        if (heap_pointer(icon)) call_game(rdram, ctx, borg8_free, (uint32_t)icon);
+        icon = 0;
+    }
 }
 
 // ---- Spell and item descriptions in combat ----
@@ -7834,6 +8332,13 @@ extern "C" void aidyn_camera_apart(uint8_t* rdram, gpr pos) {
 //  - The pause menu's Menu page gets Quick Load after Load Game when there is a quicksave or an autosave: the newest
 //    one, loaded as the Load screen loads (QuestData::LoadFromMemPak, then the pause menu's after-load callback,
 //    func_80048E18: the menu closes and the game reloads).
+//  - In the field a tap of RB (#85; src/main/input.cpp: held with the stick it stays the game's own camera) does the same
+//    while really walking about with nothing of the game's up (IsPaused: no pop-up, menu or message). It asks first, as
+//    Quit to Title does: the first tap says unsaved progress will be lost, a second within 3 seconds loads. The save is
+//    read and checked then (read_newest), the walk fades out into gameStateB 4 (func_8001FF04, as Quit to Title's fade
+//    into 0; 4 is what the pause menu's Load leaves: the walk cleared away, gTrekUninitted set), and the first frame
+//    after loads it (QuestData::LoadFromMemPak, then Sky::ResetColors as the pause menu's callback does) before the walk
+//    is set up again from it: the moment a load chosen in a fight is made in ("Quit to Title", below).
 //  - The title screen's menu gets Continue first when there is any: the newest quicksave, autosave or manual save
 //    (every pak save is also written as -lastsave.sav), then the title's after-load callback (func_80043958: fade
 //    out, start). A damaged file (its checksum, QuestData::VerifyChecksum) is passed over for the next newest.
@@ -7848,6 +8353,8 @@ extern "C" void func_8001A20C(uint8_t* rdram, recomp_context* ctx);  // QuestDat
 extern "C" void func_80048E18(uint8_t* rdram, recomp_context* ctx);  // the pause menu's Load callback
 extern "C" void func_80043958(uint8_t* rdram, recomp_context* ctx);  // the title's Load callback
 extern "C" void func_8001FF04(uint8_t* rdram, recomp_context* ctx);  // the walk: fade out, then gameStateB a0
+extern "C" void IsPaused(uint8_t* rdram, recomp_context* ctx);       // the walk: a pop-up, menu or message of the game's up
+extern "C" void Sky__ResetColors(uint8_t* rdram, recomp_context* ctx);
 extern "C" void WidgetText__WidgetText(uint8_t* rdram, recomp_context* ctx);
 extern "C" void func_800CBC94(uint8_t* rdram, recomp_context* ctx);  // CRC table: made (if not there)
 extern "C" void func_800CBD28(uint8_t* rdram, recomp_context* ctx);  // CRC table: freed
@@ -7896,6 +8403,7 @@ namespace {
         bool map_loaded = false;    // a map load since the last walking about
         bool save_loaded = false;   // a save loaded: its area is no new arrival
         bool continuing = false;    // Continue chosen on the title screen
+        std::chrono::steady_clock::time_point load_armed_until{};  // RB tapped once: a second tap before this loads (#85)
     } saves;
 
     std::string notice_text;
@@ -8217,6 +8725,7 @@ namespace {
 namespace {
     bool fight_load_pending = false;  // a save chosen in a fight's pause, in kSaveBuffer: loaded once the fight is gone
     bool quit_pending = false;        // Quit to Title chosen in the field's pause: the walk fades out to the title
+    bool field_load_pending = false;  // RB's quick load (#85): the save in kSaveBuffer, loaded once the walk is cleared away
 }
 
 void aidyn_quick_saves_set_pak(const std::filesystem::path& pak) {
@@ -8234,7 +8743,18 @@ extern "C" void aidyn_trek_tick(uint8_t* rdram, recomp_context* ctx) {
         fight_load_pending = false;
         call_game(rdram, ctx, func_8001A20C, (uint32_t)kSaveBuffer);
     }
+    if (field_load_pending) {  // RB's quick load (#85): the walk faded out and was cleared away (gameStateB 4): its save now
+        if (MEM_BU(0, kTrekUninit) != 0 && MEM_BU(0, kGameStateB) == 4) {
+            field_load_pending = false;
+            call_game(rdram, ctx, func_8001A20C, (uint32_t)kSaveBuffer);
+            call_game(rdram, ctx, Sky__ResetColors);
+        }
+        else if (MEM_BU(0, kGameStateB) != 3 && MEM_BU(0, kGameStateB) != 4) {  // something else took the walk over: no load
+            field_load_pending = false;
+        }
+    }
     const bool asked = aidyn::input::quicksave_asked();
+    const bool load_asked = aidyn::input::quickload_asked();
     if (save_log()) {  // each change of the walk's states, for finding what a door or a fight looks like
         static uint32_t last = 0xFFFFFFFF;
         const uint32_t now_states = (uint32_t)MEM_BU(0, kGameStateB) | (uint32_t)MEM_BU(0, kTrekUninit) << 8 |
@@ -8268,6 +8788,9 @@ extern "C" void aidyn_trek_tick(uint8_t* rdram, recomp_context* ctx) {
                 fflush(stdout);
             }
         }
+        if (load_asked && !field_load_pending) {
+            notice("Can't load now");
+        }
         return;
     }
     if (quit_pending) {  // Quit to Title: the walk fades out and ends (gameStateB 0), the game's way to the title
@@ -8276,6 +8799,37 @@ extern "C" void aidyn_trek_tick(uint8_t* rdram, recomp_context* ctx) {
         drop_snapshot(rdram, ctx);
         call_game(rdram, ctx, func_8001FF04, 0);
         return;
+    }
+    // RB tapped (#85): the pause menu's Quick Load from the field, asked first (above).
+    if (load_asked) {
+        if ((call_game(rdram, ctx, IsPaused) & 0xFF) != 0) {
+            notice("Can't load now");
+        }
+        else if (!save_exists(kQuickFile) && !save_exists(kAutoFile1) && !save_exists(kAutoFile2)) {
+            notice("No save to load");
+            rc_sound(rdram, ctx, 0x741, 60);
+        }
+        else if (now >= saves.load_armed_until) {
+            saves.load_armed_until = now + std::chrono::seconds(3);
+            notice("Quick Load? Press again: unsaved progress will be lost", 3000);
+            rc_sound(rdram, ctx, 0x741, 60);
+        }
+        else {
+            saves.load_armed_until = {};
+            if (!read_newest(rdram, ctx, { kQuickFile, kAutoFile1, kAutoFile2 })) {
+                notice(passed_over.empty() ? "No save to load"
+                                           : (std::string("That save is from ") + version_title(passed_over) + ": switch on the title screen").c_str());
+                rc_sound(rdram, ctx, 0x741, 60);
+            }
+            else {
+                saves.pending = 0;
+                drop_snapshot(rdram, ctx);
+                rc_sound(rdram, ctx, 0x740, 60);
+                call_game(rdram, ctx, func_8001FF04, 4);
+                field_load_pending = true;
+                return;
+            }
+        }
     }
     saves.safe_for += dt;
     saves.explored += dt;
@@ -10460,6 +11014,24 @@ namespace {
         return heap_pointer(spells) ? game_string(rdram, spells + 0x26 * index + 2, 24) : "";
     }
 
+    // A spell's school as the cards name it (SpellInstance +0x15; SCHOOL_NONE, 4, has no name), the ingredient casting it takes (+0x1D:
+    // 0 none, 1 spice, 2 herb, 3 gemstone) and the game's line for the Wizard rank it needs (+0x1A; CommonStrings WinWizard 0x215,
+    // "Min. Wizard Rank: %d", 0x216 being "Requires:"): the Spells page's card and a scroll's (#85) say them alike.
+    const char* spell_school(uint32_t school) {
+        static const char* const schools[] = { "Chaos", "Elemental", "Naming", "Necromancy", "", "Star" };
+        return school < 6 ? schools[school] : "";
+    }
+    const char* spell_ingredient(uint32_t use) {
+        static const char* const names[] = { "", "Spice", "Herb", "Gemstone" };
+        return use <= 3 ? names[use] : "";
+    }
+    std::pair<std::string, std::string> wizard_rank_fact(uint8_t* rdram, uint32_t rank) {
+        const std::string label = common_string(rdram, 0x215, "Min. Wizard Rank: %d");
+        const size_t at = label.find("%d");
+        if (at == std::string::npos) return { label, std::to_string(rank) };
+        return { label.substr(0, at) + std::to_string(rank) + label.substr(at + 2), "" };
+    }
+
     // An element's name (element_labels 0x800E0C00: a pointer into the common strings, ElementNone first).
     std::string element_name(uint8_t* rdram, uint32_t element) {
         static const char* const names[] = { "", "Earth", "Solar", "Physical", "Necromancy", "Fire", "Lunar", "Naming", "Water", "Magic",
@@ -10606,6 +11178,16 @@ gpr draw_details_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSee
     const bool pack_item = MEM_BU(0x81, row) == 0xFF && (type == 5 || type == 6 || type == 7);
     const gpr ram = pack_item ? database_entry(rdram, type, id) : 0;  // a carried item's numbers
     std::string kind = item_kind(type);
+    // A scroll (#85): its spellCharge (+0x10) holds the spell (SpellInstance, +0), made by InitGear from the spell database entry
+    // Party::UseScroll checks a learner against (Wizard rank, school). Its card says what that spell does, as the Spells page's card
+    // does, not only the game's "Allows a character of the ... school to learn the ... spell.": the school, the Wizard rank needed to
+    // learn it (the game's own popup for a scroll adds that line too), what the spell costs once learned and its text. Cast from the
+    // scroll in battle it takes the scroll's one charge, not stamina or an ingredient (CombatEntity::UseSpellCharge), and the scroll
+    // is gone (CombatEntity::EndTurn). A scroll without a spell (the Lighthouse Scroll) keeps its own text.
+    const gpr scroll_charges = type == 17 ? MEM_W(0x10, item) : 0;
+    const gpr scroll_spell = heap_pointer(scroll_charges) ? MEM_W(0, scroll_charges) : 0;
+    const bool scroll = heap_pointer(scroll_spell);
+    if (scroll && *spell_school(MEM_BU(0x15, scroll_spell)) != 0) kind = std::string(spell_school(MEM_BU(0x15, scroll_spell))) + " scroll";
     if (type == 7) {
         const gpr table = MEM_W(0, (gpr)(int32_t)0x800E2FC4);  // weapon_strings
         const uint32_t wt = pack_item ? MEM_BU(0x18, ram) : MEM_BU(0x24, item);
@@ -10615,6 +11197,10 @@ gpr draw_details_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSee
     }
     if (MEM_BU(0x81, row) != 0xFF) kind += ", worn";
     g = ctl_text(rdram, ctx, g, kind, X(56.0f), Y(103.0f), 0.5f, brown, alpha);
+    if (scroll && MEM_BU(0x1A, scroll_spell) != 0) {  // (under the kind, not a row of its own: the spell's text keeps its room above the price)
+        const auto wizard = wizard_rank_fact(rdram, MEM_BU(0x1A, scroll_spell));
+        g = ctl_text(rdram, ctx, g, wizard.second.empty() ? wizard.first : wizard.first + " " + wizard.second, X(56.0f), Y(111.0f), 0.5f, brown, alpha);
+    }
     const gpr font = MEM_W(0, kFontPtr);
     // The character whose page it is, and what they wear in this item's slot: the numbers are shown against it.
     const gpr sheet = page_sheet(rdram);
@@ -10693,10 +11279,22 @@ gpr draw_details_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSee
     if (heap_pointer(charges)) {
         const gpr spell = MEM_W(0, charges);
         const std::string sn = heap_pointer(spell) ? game_string(rdram, MEM_W(4, spell)) : "";
-        if (!sn.empty()) line(type == 13 ? common_string(rdram, 0x227, "Charges") : std::string("Casts"), type == 13 ? sn + " x" + std::to_string(MEM_BU(4, charges)) : sn);
+        if (!sn.empty()) line(type == 13 ? common_string(rdram, 0x227, "Charges") : std::string("Casts"),
+                              type == 13 || type == 17 ? sn + " x" + std::to_string(MEM_BU(4, charges)) : sn);  // (a wand's or a scroll's charges)
     }
-    {  // what it does: a potion's text (the combat descriptions'), or an item's (a scroll, an amulet, an ingredient...)
-        const std::string text = type == 16 ? combat_entry_text(rdram, ctx, 0x20000u | (id & 0xFF)) : item_description(rdram, ctx, id);
+    if (scroll) {  // what the spell costs a caster who has learned it: its stamina (less their rank in it in battle, at least 1) and ingredient
+        const std::string use = spell_ingredient(MEM_BU(0x1D, scroll_spell));
+        line("Learned", std::to_string(MEM_BU(0x17, scroll_spell)) + " Stamina" + (use.empty() ? "" : ", " + use));
+    }
+    {  // what it does: a potion's text (the combat descriptions'), a scroll's spell's (the same), or an item's (an amulet, an ingredient...)
+        const std::string spell_text = scroll ? combat_entry_text(rdram, ctx, 0x10000u | MEM_HU(0, scroll_spell)) : "";
+        std::string text = type == 16 ? combat_entry_text(rdram, ctx, 0x20000u | (id & 0xFF)) : item_description(rdram, ctx, id);
+        if (type != 16 && !spell_text.empty()) {
+            // A scroll's own text is the game's "Allows a character of the ... school to learn the ... spell." on all but Oriana's Scroll
+            // (0x1101, "It's got a Strength spell on it."): that one's line is kept, the spell's text after it (#85; 4 lines in HD art, 5 in
+            // the original, so it fits). A few spells have no text: the scroll's own then.
+            text = text.empty() || text.rfind("Allows a character", 0) == 0 ? spell_text : text + " " + spell_text;
+        }
         if (!text.empty()) {
             // All of it (#85): down to what is drawn under it (Replaces at 171, the price at 181, Wearing at 194), smaller if that is too few lines.
             const float foot = compare != 0 ? 170.0f : (shop_card_price != -2 || MEM_HU(0xA, item) > 0) ? 180.0f : sheet != 0 ? 192.0f : 204.0f;
@@ -10830,22 +11428,16 @@ gpr draw_spell_card(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen&
     const gpr row = highlighted_row(rdram, list);
     const gpr spell = row != 0 ? MEM_W(0x7C, row) : 0;
     if (!heap_pointer(spell) || o.alpha == 0) return g;
-    static const char* const schools[] = { "Chaos", "Elemental", "Naming", "Necromancy", "", "Star" };
-    const uint32_t id = MEM_HU(0, spell), level = MEM_BU(0x14, spell), school = MEM_BU(0x15, spell);
-    std::string kind = school < 6 && *schools[school] != 0 ? std::string(schools[school]) + " spell" : "Spell";
+    const uint32_t id = MEM_HU(0, spell), level = MEM_BU(0x14, spell);
+    const std::string school = spell_school(MEM_BU(0x15, spell));
+    std::string kind = !school.empty() ? school + " spell" : "Spell";
     kind += ", level " + std::to_string(level);
     std::vector<std::pair<std::string, std::string>> facts;
     facts.push_back({ "Stamina", std::to_string(MEM_BU(0x17, spell)) });
     const uint32_t wizard = MEM_BU(0x1A, spell);
-    if (wizard != 0) {
-        std::string label = common_string(rdram, 0x215, "Min. Wizard Rank: %d");  // CommonStrings WinWizard (0x216 is "Requires:")
-        const size_t at = label.find("%d");
-        facts.push_back(at == std::string::npos ? std::pair<std::string, std::string>{ label, std::to_string(wizard) }
-                                                 : std::pair<std::string, std::string>{ label.substr(0, at) + std::to_string(wizard) + label.substr(at + 2), "" });
-    }
-    static const char* const ingredient[] = { "", "Spice", "Herb", "Gemstone" };
-    const uint32_t use = MEM_BU(0x1D, spell);
-    if (use >= 1 && use <= 3) facts.push_back({ common_string(rdram, 0x216, "Ingredient"), ingredient[use] });
+    if (wizard != 0) facts.push_back(wizard_rank_fact(rdram, wizard));
+    const std::string use = spell_ingredient(MEM_BU(0x1D, spell));
+    if (!use.empty()) facts.push_back({ common_string(rdram, 0x216, "Ingredient"), use });
     return draw_text_card(rdram, ctx, g, o, game_string(rdram, MEM_W(4, spell)), kind,
                           combat_entry_text(rdram, ctx, 0x10000u | id), facts);
 }
@@ -10968,6 +11560,25 @@ extern "C" void aidyn_doll_dtor(uint8_t* rdram, gpr lists) {
     if (MEM_BU(0x92, lists) == 3 && heap_pointer(stat) && MEM_W(0x7C + 4 * 3, lists) == stat) MEM_BU(0x92, lists) = 4;
 }
 
+// In a shop LT and RT turn the party as they do on the inventory page and at a trainer (#85: a player couldn't change characters
+// while buying, to compare with what each one wears). The doll page's C-left and C-right (WidgetDollMenu's CLeftFunc and CRightFunc,
+// func_8003E1C8 and func_8003E1F4, vtable 0x800CF3D0; LT and RT in a menu, src/main/input.cpp) call WidgetDollMenu::CHorizontal
+// (func_8003054C, 0 from C-left, 1 from C-right) only while no barter widget is up (+0x90), so a shop never turned, though the arrows
+// beside the portraits and the Help book said it would. Nothing in a shop depends on who is chosen: what is bought goes into the party's
+// pack (WidgetBarter::AFunc: PARTY->Inventory), the prices are the party's best merchant's (Party::Barter, once, as the shop opens),
+// and the Sell list is the inventory list CHorizontal refreshes anyway (DollMenuLists::invMenu, the barter's +0x84). Turned, the
+// portraits, name and hit points are the chosen member's, their worn things head the Sell list (the game's SortA), and the Details card
+// compares with what they wear (page_sheet: gPartyPicker). Only a shop (invType +0x8C 0): a treasure screen stays as the game has it.
+extern "C" void func_8003054C(uint8_t* rdram, recomp_context* ctx);  // WidgetDollMenu::CHorizontal(this, dir)
+extern "C" int aidyn_shop_party_turn(uint8_t* rdram, recomp_context* ctx, uint32_t dir) {
+    const gpr doll = (gpr)(int32_t)(uint32_t)ctx->r4;
+    if (!heap_pointer(doll) || MEM_BU(0, (gpr)(int32_t)0x800D9550) != 6) return 0;  // gGlobals.pauseMenuState 6: a shop or a treasure screen
+    const gpr barter = MEM_W(0x90, doll);
+    if (!heap_pointer(barter) || barter != barter_widget || MEM_BU(0x8C, barter) != 0) return 0;
+    call_game(rdram, ctx, func_8003054C, (uint32_t)doll, dir);  // (its own checks: the portraits still turning, a party of one)
+    return 1;
+}
+
 namespace {
     struct ListEntry {
         gpr row = 0;
@@ -10998,6 +11609,10 @@ namespace {
         int cursor_index = 0;
         uint32_t cursor_key = 0;
     } list_ui[3];
+    // A shop's list (Buy and Sell) keeps its own tab, apart from the pause inventory's (list_ui[0]: the Sell list is the same game widget),
+    // and starts on All in each shop (#85): the tab chosen at one keeper's, or in the pause menu, stayed chosen at the next keeper's, whose
+    // stock then looked thin. The sort is a setting (graphics.inventory_sort) and a shop's is always by type, so neither changes.
+    ListUi shop_list_ui;
 
     constexpr int kInventoryTabs = 7, kSpellTabs = 6, kSkillTabs = 3;
     bool hover_moved_over_rows[3] = {};
@@ -11153,6 +11768,44 @@ namespace {
         return (gpr)(int32_t)call_game_stack(rdram, ctx, N64BorgImageDraw, (uint32_t)g, (uint32_t)icon, f32_bits(x), f32_bits(y),
                                              { 0, 0, iw, ih, f32_bits(size / iw), f32_bits(size * yk / ih), 255, 255, 255, (uint32_t)alpha });
     }
+}
+
+// A take on the Treasure screen (#85: "When picking up reagents from the field ... it should snap to that item in your inventory so you
+// can see how much you have picked up and currently have"). Every item picked up in the field comes through that screen: the herbs, spices
+// and gemstones of a plant or a vein as a loot list of one (get_loot_reagent), a chest's, a sack's or a pile's contents, a fight's loot.
+// A takes the whole row; the game then puts the party list's highlight on the carried row it went to (WidgetBarter::AFunc, func_8003D7CC,
+// calls m8003d674 = func_80035E74 on the party's list: aidyn.us.toml hook, after that call; s3 = this, s2 = where the item's ID is). The
+// game's own list showed it there; the port's list kept its cursor on the item it was on before (the "cursor stays on the item" rule in
+// list_overlay), and under another tab, so the new count wasn't to be seen. The cursor now follows the take: onto that row, its tab shown
+// (All stays All). The party list's InitMenu after this hook (m80044a94) only updates the rows it already has, so the instance kept here
+// stays the row's. When the take empties the loot list, m80044a94 also calls RightFunc (func_8003D538, whose delay slot at 0x8003D590 sets
+// description = unk84: the decomp's itemWidget is wrong), so the cursor comes over to the party list and a lone herb, spice or gem's row is
+// the plain chosen row; the violet mark without the wash (list_overlay's sel) shows only while a chest's or a fight's other items are left.
+// list_ui[0] is kept between openings, so the pause menu's Inventory page (and a shop, which shares it) opens on the same item afterwards,
+// the latest take's if there were several; one used up since isn't found, and the page opens on that tab (where the game's own highlight
+// is if that row is in it, else its first row; All if the tab is empty). A shop's Buy (invType 0, which takes the same path) is left
+// alone: a purchase isn't a pickup, and the shop's own list (list_ui[0], drawing Buy then) would be pulled onto the keeper's row of that
+// ID. With tabbed_lists or Button prompts off the port's lists aren't drawn (the game's own already follows the take), and what is kept
+// here goes unused.
+extern "C" void aidyn_treasure_taken(uint8_t* rdram, gpr barter, gpr id_at) {
+    if (!heap_pointer(barter) || MEM_BU(0x8C, barter) == 0) return;
+    const uint32_t id = MEM_HU(0, id_at);
+    const gpr party = MEM_W(0x84, barter);  // the party's list (WidgetInvShop): the Inventory page's own
+    const gpr menu = heap_pointer(party) ? MEM_W(0x80, party) : 0;
+    const gpr sub = heap_pointer(menu) ? MEM_W(0x40, menu) : 0;
+    const gpr items = heap_pointer(sub) ? MEM_W(0x18, sub) : 0;
+    if (!heap_pointer(items)) return;
+    const uint32_t hl = MEM_HU(0x1E, sub);
+    const gpr row = hl < MEM_HU(0x20, sub) ? MEM_W(4 * hl, items) : 0;
+    const gpr thing = heap_pointer(row) ? MEM_W(0x7C, row) : 0;
+    if (!heap_pointer(thing) || MEM_HU(0, thing) != id) return;  // (the game found no row for it and left its highlight: so does the port)
+    ListUi& ui = list_ui[0];
+    const int tab = inventory_tab_of(id >> 8);
+    if (ui.tab != 0 && ui.tab != tab) { ui.tab = tab; ui.top = 0; }
+    ui.cursor_thing = thing;
+    ui.cursor_key = id;
+    ui.cursor_index = (int)hl;
+    treasure_taken = thing;
 }
 
 namespace {
@@ -11341,7 +11994,8 @@ gpr stats_page_after_battle(uint8_t* rdram, recomp_context* ctx, gpr g, const Ti
 
 namespace {
 gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o, int kind, gpr list, uint32_t keys, gpr shop, gpr trainer) {
-    ListUi& ui = list_ui[kind];
+    ListUi& ui = shop ? shop_list_ui : list_ui[kind];
+    if (shop && barter_new) { barter_new = false; ui = ListUi{}; }  // a new shop: All, at the top, the game's own highlight
     // The skills list is the Character page: the six attributes and the experience above it, no tabs, headings or sort (the Stats page is
     // left out of the pause menu's pages: aidyn_doll_toggle), so its list starts lower and its Details chip sits on the experience line.
     const bool tr = trainer != 0;  // a trainer: spells and skills as two tabs; its rows are the trainer's, costs in XP
@@ -11372,7 +12026,11 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
     const gpr sub = heap_pointer(menu) ? MEM_W(0x40, menu) : 0;
     const gpr items = heap_pointer(sub) ? MEM_W(0x18, sub) : 0;
     if (!heap_pointer(sub)) return g;  // (a list with nothing in it has no rows array: "Nothing here")
-    if (ui.last_list != list) { ui.last_list = list; ui.top = 0; }
+    if (ui.last_list != list) {
+        ui.last_list = list;
+        ui.top = 0;
+        if (shop) ui.tab = 0;  // Buy and Sell turned by the D-pad (the game's own left / right): All, as the right stick and the chips turn them (#85)
+    }
     hide_list_ttl = 3;
     (kind == 0 ? hide_list_a : kind == 1 ? hide_list_b : hide_list_c) = menu;
 
@@ -11402,6 +12060,9 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
         counts[0] = counts[1] = 1;
         ui.tab = (int)std::min<uint32_t>(MEM_BU(0x84, trainer), 1);
     }
+    // The Character page has no tabs, but shares list_ui[2] with a trainer's Skills list, which leaves its tab at 1: the page then showed the
+    // skills without the arms until LB or RB was pressed (found with #85).
+    if (chr) ui.tab = 0;
     auto& settings = aidyn::settings::graphics_rw();
     uint32_t list_keys = keys;  // what moves the list's cursor (the attributes row takes Down, and Up onto it)
     if (chr_row) {
@@ -11819,7 +12480,9 @@ gpr list_overlay(uint8_t* rdram, recomp_context* ctx, gpr g, const TitleSeen& o,
             g = ctl_text(rdram, ctx, g, e.text, X(kListX0 + 15.0f), Y(y + 0.2f), 0.45f, brown, alpha);
             continue;
         }
-        const bool sel = i == pos && !list_inactive;
+        // While the cursor is in the loot (Treasure), the row just taken is still drawn violet, without the wash: what came in and how many
+        // the party now has (#85). Once the cursor comes over to this list it is the chosen row as any other.
+        const bool sel = i == pos && (!list_inactive || (treasure_ui && treasure_taken != 0 && e.thing == treasure_taken));
         if (e.portrait_widget != 0) {
             // The portrait is drawn by the game's own widget (its Render, WidgetBorg8: the same call as in the game's list), set in the
             // place and size wanted: a picture of mine drawn the same way came out low resolution (the redrawn portraits replace it only
@@ -12890,6 +13553,9 @@ namespace {
     // the same place. A camp ambush or a loaded save forgets it.
     bool fixed_fight = false;
     uint64_t fixed_fight_place = 0;
+    // The fight about to start was set up by a conversation's Battle command (encounterDat_func) and by no group on
+    // the map after it (battle_setup_func) nor a camp: its line-up stays the game's ("Battle starts", #85).
+    bool fight_scripted = false;
 
     bool fixed_loot_on() { return fair.known && fair.fixed_loot && fair.loot_seed != 0; }
 
@@ -12908,7 +13574,8 @@ namespace {
         return mix64(k ^ extra);
     }
 
-    // kind: 1 a chest's loot, 2 a fight's setup, 3 its spoils (so the three never share a seed).
+    // kind: 1 a chest's loot, 2 a fight's setup, 3 its spoils (so the three never share a seed); 4 is its line-up's
+    // ("Battle starts", which draws from its own generator, not the game's).
     void fixed_roll_begin(uint8_t* rdram, uint64_t place, uint32_t kind, const char* what) {
         if (fixed_roll.active) return;
         fixed_roll.saved = (uint32_t)MEM_W(0, kRngSeed);
@@ -12954,7 +13621,10 @@ extern "C" void aidyn_fixed_spoils_begin(uint8_t* rdram, recomp_context* ctx) {
     fixed_roll_begin(rdram, fixed_fight_place, 3, "a fight's spoils");
 }
 
-extern "C" void aidyn_camp_ambush(void) { fixed_fight_forget(); }
+extern "C" void aidyn_camp_ambush(void) {
+    fixed_fight_forget();
+    fight_scripted = false;
+}
 
 void fair_note_save(uint64_t hash) {
     fair_load_records();
@@ -13002,6 +13672,7 @@ namespace {
 extern "C" void aidyn_battle_setup(uint8_t* rdram, recomp_context* ctx) {
     const gpr v = ctx->r4;
     fight_to_keep = heap_pointer(v) && MEM_HU(0x1E, v) == 0 && MEM_W(0x5C, v) == 0;
+    fight_scripted = false;  // a group's fight, even one a conversation ended in (its line-up may vary: "Battle starts")
     // Fixed loot: the group's numbers and the battlefield are rolled from its place (aidyn_fixed_loot_end at the
     // return), and its spoils will be (aidyn_fixed_spoils_begin).
     fixed_fight = false;
@@ -13383,6 +14054,224 @@ void fair_show(uint8_t* rdram, recomp_context* ctx) {
     if (fair.sparkle) t += " + sparkle";
     notice(t.c_str(), 6000);
     rc_sound(rdram, ctx, 0x740, 60);
+}
+
+// ---- Battle starts (#85) ----
+// Where everyone stands when a fight begins. A fight is fought on one of 15 battlefield maps (MAPA_Battle; the 28
+// battlefields get_battle_terrain picks from by terrain, two or one per terrain). Each map holds five layouts a side as
+// reference points, "good0a" to "good4d" for the party and "bad0a" to "bad4d" for the enemies (slots a to d), and
+// flee0 to flee7 near the edges. Combat_GetSpawnPoint (func_8005C294) looks up each fighter's point (get_refpoint_by_name,
+// func_8005C210: layout, slot, side) at the layout 4 - EncounterDat.aniByte (+0x28, how the monsters saw the party
+// come: standing 0, sneaking 1, walking 2, running 3), the same for both sides. When the monsters start it
+// (collisionByte 2 at +0x26: a wanderer caught the party, a camp ambush) the sides swap, the party on "bad" and the
+// enemies on "good", and Party::AmbushDamage's Ranger check sets the party's layout: 2 or 3 (no Ranger able to try,
+// or a middling check) leave it, a failed check (0) puts it at 4 (3 when running), a check of 1 one higher (not when
+// standing) and 4 or more one lower (not when running). Layout 0 is the reinforcements' (UpdateEnemyParty, through the same call; when a point is
+// taken FUN_8006674c tries "bad" layouts 0 to 4). Walking into a group leaves aniByte 0 and the wanderers mostly catch
+// a running party, so nearly every fight began at layout 4 or, ambushed, layout 1: the same two line-ups on each
+// battlefield (#85). The same call rolls each fighter's facing, a compass point (CombatEntity::SetCardinalFacing: 2
+// along +x, each step 45 degrees round toward +z): 1 to 3 for the party; 5 to 7 for the enemies, or 1 to 3 when the
+// party came on them from behind (collisionByte 1) or was ambushed; who faces whose back decides the first turn's rear
+// attacks (CombatEntity::m8006a830).
+// With game.varied_battle_starts (on by default; the ReChronicled page's Varied battle starts) each fight picks its
+// line-up from more of what its map holds: the party on either side's points (the enemies on the other's) and layouts
+// 1 to 4 for each side apart. Only line-ups as fair as the game's own are picked from: the two sides' middles as far
+// apart as in one of the map's four matched layouts (good n against bad n, n 1 to 4), no fighter nearer one on the
+// other side than the matched layouts ever put them (and never under 3 cells), and the line between the sides within
+// 60 degrees of the game's own for this fight (turned round when the sides swap); the game's own line-up is always
+// among them. Everyone at the start then faces round by the eighths of a turn nearest to how far the line between the
+// sides turned (four when the sides swap), so each faces the other side as the game had them face it, within 22.5
+// degrees, and whoever was caught still starts with their back turned. Every point is one the map's makers placed
+// (clear of walls, inside the field), so nobody starts in a wall or on someone; layout 0 is left to the reinforcements
+// (on some maps it rings the field). The sides swap only on a map with all five layouts of both sides (the
+// reinforcements then look theirs up on "good", and a missing point stops the game: FindReferncePointName is called
+// with cantFail). In an ambush the party keeps the layout its Ranger check gave; only the sides and the enemies'
+// layout vary. Walking into a group, a fight now starts from one of 8 to 32 line-ups (by map), an ambush from one of 2 to 8 (one a Ranger check moved the
+// party in from fewer, at times only the game's own; counted from the ROM's 15 maps; the original: one each). Layout
+// 4, the walking-in one, is the closest of the four on 11 of the 15 maps, so there the enemies mostly start further
+// off than they did (on E01, C11, G11 and M11 mostly nearer).
+// Fights kept as the game lays them out: one a conversation's Battle command set up with no group on the map after it
+// (fight_scripted: a group the party talks to first goes through battle_setup_func, and varies), one with a boss among
+// the enemies (EntInd_Kitarak to EntInd_Assim: look_for_boss_shadow's list with the Shadow and the lizard man boss
+// between; and Lugash; not the Minotaur Lord and the two Chaos officers just before Kitarak), and the three
+// EncounterIDs encounter_id_check treats apart (978, the goblin ambush at the start; 0x1482; 0xEA5).
+// The pick is drawn from our own generator, so the game's random numbers run as they did: each line-up gets a rank
+// from it and the fair one ranked first is picked. With Fair play's Fixed loot a fixed fight's ranks come from its
+// place (as its foes do) and how the party came on it (aniByte, collisionByte), not from the Ranger check (rolled from
+// the game's live numbers after the fixed roll ends), so reloading and coming on it the same way gives the same
+// line-up; in an ambush a different Ranger result moves the party as in the original and can rule the first-ranked
+// one out. Camp ambushes and playthroughs without the rule draw afresh. aidyn.us.toml hooks Combat_InitEncounter's
+// entry (forget the last pick), Combat_GetSpawnPoint just before its lookup (0x8005C3B4: a0 the layout, a2 the side, 1
+// "good"; s1 gCombatP, s2 set for the party, s3 for a reinforcement, s5 the facing; the pick is made at the fight's
+// first call, a party member's), get_refpoint_by_name's entry (the other side's points when the sides are swapped,
+// FUN_8006674c's too) and encounterDat_func's entry (fight_scripted). AIDYN_BATTLE_START_LOG=1 prints each fight's pick.
+namespace {
+    constexpr gpr kBorg9Dat = (gpr)(int32_t)0x800D8288;  // gGlobals.gameVars.borg9DatPointer: the map (in a fight, the battlefield)
+
+    struct StartPick {
+        bool made = false;    // this fight's pick is made (or the game's own kept)
+        bool varied = false;  // the pick changes something
+        bool flip = false;    // the sides swapped: the party on the other side's points
+        int turn = 0;         // eighths of a turn everyone at the start faces round by (0 to 7, as the compass points)
+        int party = 0, enemy = 0;  // the layouts (1 to 4)
+    } start_pick;
+
+    // Layout n's four points of one side ("good" or "bad", slots a to d) in the map, at their cells (x and z cut to whole
+    // numbers, as Combat_GetSpawnPoint does). Borg9Data: voxel count u16 +0x28, voxels +0x44 (0x6C each: type u16
+    // +0x16, 6 a reference point; its name +0x2C; its position x +0, z +8). The first of a name counts, as
+    // FindReferncePointName takes it. False when the map lacks one.
+    bool layout_points(uint8_t* rdram, gpr map, bool good, int n, float (&pts)[4][2]) {
+        const gpr voxels = MEM_W(0x44, map);
+        const int count = MEM_HU(0x28, map);
+        if (!heap_pointer(voxels)) return false;
+        const char* side = good ? "good" : "bad";
+        const int len = (int)std::strlen(side);
+        bool found[4] = {};
+        for (int i = 0; i < count; i++) {
+            const gpr v = voxels + 0x6C * i;
+            if (MEM_HU(0x16, v) != 6) continue;
+            char name[16] = {};
+            for (int k = 0; k < 15 && (name[k] = (char)MEM_BU(0x2C + k, v)) != 0; k++) {}
+            if ((int)std::strlen(name) != len + 2 || std::strncmp(name, side, len) != 0 || name[len] != '0' + n) continue;
+            const int slot = name[len + 1] - 'a';
+            if (slot < 0 || slot > 3 || found[slot]) continue;
+            pts[slot][0] = std::trunc(read_f32(rdram, v));
+            pts[slot][1] = std::trunc(read_f32(rdram, v + 8));
+            found[slot] = true;
+        }
+        return found[0] && found[1] && found[2] && found[3];
+    }
+
+    // Two sides' layouts: how far apart their middles are, the nearest two fighters across and the line from a to b
+    // (radians from +x toward +z, as the compass points turn).
+    struct LineUp { float apart, gap, angle; };
+    LineUp line_up(const float (&a)[4][2], const float (&b)[4][2]) {
+        float ax = 0, az = 0, bx = 0, bz = 0, gap = 1e9f;
+        for (int i = 0; i < 4; i++) {
+            ax += a[i][0] / 4; az += a[i][1] / 4; bx += b[i][0] / 4; bz += b[i][1] / 4;
+            for (int j = 0; j < 4; j++) gap = std::min(gap, std::hypot(a[i][0] - b[j][0], a[i][1] - b[j][1]));
+        }
+        return { std::hypot(bx - ax, bz - az), gap, std::atan2(bz - az, bx - ax) };
+    }
+
+    // A fight kept as the game lays it out (see above). enc: the EncounterDat (enemies u16 x12 +0, EncounterID +0x1A).
+    bool start_designed(uint8_t* rdram, recomp_context* ctx, gpr enc) {
+        if (fight_scripted) return true;
+        const uint32_t id = MEM_HU(0x1A, enc);
+        if (id == 978 || id == 0x1482 || id == 0xEA5) return true;
+        for (int i = 0; i < 12; i++) {
+            const uint16_t ent = MEM_HU(2 * i, enc);
+            if (ent == 0 || (ent >> 8) != 2) continue;  // an entity (DB_ENTITY), or GetIDIndex stops the game
+            const uint32_t idx = call_game(rdram, ctx, GetIDIndex, ent, 0, 0) & 0xFF;
+            if ((idx >= 0xA8 && idx <= 0xB5) || idx == 0xBA) return true;  // EntInd_Kitarak to EntInd_Assim, EntInd_Lugash
+        }
+        return false;
+    }
+
+    // The fight's pick, at Combat_GetSpawnPoint's first call (a party member's: a0 the game's layout for the party, a2
+    // its side).
+    void start_pick_make(uint8_t* rdram, recomp_context* ctx) {
+        start_pick.made = true;
+        if (!aidyn::settings::game().varied_battle_starts || ctx->r18 == 0 || ctx->r19 != 0) return;
+        const gpr enc = MEM_W(0x28, ctx->r17);  // gCombatP->encounter_dat
+        const gpr map = MEM_W(0, kBorg9Dat);
+        if (!heap_pointer(enc) || !heap_pointer(map) || start_designed(rdram, ctx, enc)) return;
+        const int ani = MEM_BU(0x28, enc), coll = MEM_BU(0x26, enc);
+        const int game_party = (int)(ctx->r4 & 0xFF), game_enemy = 4 - ani;
+        const int party_side = ctx->r6 != 0 ? 1 : 0;  // 1 "good"
+        if (game_party < 1 || game_party > 4 || game_enemy < 1 || game_enemy > 4) return;
+        float pts[2][5][4][2] = {};
+        bool have[2][5] = {};
+        bool all = true;  // all five layouts of both sides: the sides may swap
+        for (int s = 0; s < 2; s++) {
+            for (int n = 0; n <= 4; n++) {
+                have[s][n] = layout_points(rdram, map, s == 1, n, pts[s][n]);
+                all = all && have[s][n];
+            }
+        }
+        if (!have[party_side][game_party] || !have[1 - party_side][game_enemy]) return;
+        // what the map's matched layouts allow: the sides' distance and the nearest two across
+        float lo = 1e9f, hi = 0.0f, gap = 1e9f;
+        for (int n = 1; n <= 4; n++) {
+            if (!have[0][n] || !have[1][n]) continue;
+            const LineUp m = line_up(pts[1][n], pts[0][n]);
+            lo = std::min(lo, m.apart);
+            hi = std::max(hi, m.apart);
+            gap = std::min(gap, m.gap);
+        }
+        gap = std::max(gap, 3.0f);
+        const float ref = line_up(pts[party_side][game_party], pts[1 - party_side][game_enemy]).angle;
+        // Each line-up's rank. Fixed: from the fight's place and the party's approach. An ambush's ranks leave out the
+        // party's layout (the Ranger check's, from the game's live numbers), so the order of the rest stays the same.
+        const bool fixed = fixed_fight && fixed_loot_on();
+        const uint64_t r = fixed ? mix64(fair.loot_seed ^ mix64(fixed_fight_place + 4)) ^ mix64((uint64_t)ani | (uint64_t)coll << 8)
+                                 : new_loot_seed();
+        auto rank = [&](bool flip, int p, int e) {
+            return mix64(r ^ ((uint64_t)flip | (uint64_t)(coll == 2 ? 0 : p) << 1 | (uint64_t)e << 4));
+        };
+        struct Pick { bool flip; int party, enemy, turn; };
+        Pick best = { false, game_party, game_enemy, 0 };  // the game's own, always fair
+        uint64_t best_rank = rank(false, game_party, game_enemy);
+        int fair_count = 1;
+        for (int flip = 0; flip < 2; flip++) {
+            if (flip && !all) continue;
+            const int ps = flip ? 1 - party_side : party_side;
+            for (int p = 1; p <= 4; p++) {
+                if (coll == 2 && p != game_party) continue;  // ambushed: the Ranger check's layout
+                for (int e = 1; e <= 4; e++) {
+                    if (!flip && p == game_party && e == game_enemy) continue;
+                    if (!have[ps][p] || !have[1 - ps][e]) continue;
+                    const LineUp m = line_up(pts[ps][p], pts[1 - ps][e]);
+                    const float turned = std::remainder(m.angle - ref, 2.0f * kPi);
+                    const float off = std::fabs(std::remainder(turned - (flip ? kPi : 0.0f), 2.0f * kPi));
+                    if (m.apart < lo || m.apart > hi || m.gap < gap || off > kPi / 3.0f) continue;
+                    fair_count++;
+                    const uint64_t k = rank(flip != 0, p, e);
+                    if (k >= best_rank) continue;
+                    best_rank = k;
+                    best = { flip != 0, p, e, ((int)std::lround(turned / (kPi / 4.0f)) % 8 + 8) % 8 };
+                }
+            }
+        }
+        start_pick.flip = best.flip;
+        start_pick.party = best.party;
+        start_pick.enemy = best.enemy;
+        start_pick.turn = best.turn;
+        start_pick.varied = best.flip || best.party != game_party || best.enemy != game_enemy || best.turn != 0;
+        static const bool log = std::getenv("AIDYN_BATTLE_START_LOG") != nullptr;
+        if (log) {
+            const char* side[2] = { "bad", "good" };
+            const int ps = best.flip ? 1 - party_side : party_side;
+            fprintf(stdout, "Battle starts: battlefield %u, aniByte %d, collisionByte %d%s: the game's party %s%d, enemies %s%d; "
+                    "%d line-ups, picked party %s%d, enemies %s%d, facing turned %d/8\n", MEM_BU(0x27, enc), ani, coll,
+                    fixed ? " (fixed)" : "", side[party_side], game_party, side[1 - party_side], game_enemy, fair_count,
+                    side[ps], best.party, side[1 - ps], best.enemy, best.turn);
+            fflush(stdout);
+        }
+    }
+}
+
+extern "C" void aidyn_battle_start_reset(void) { start_pick = StartPick{}; }
+
+extern "C" void aidyn_scripted_fight(void) { fight_scripted = true; }
+
+// Combat_GetSpawnPoint before its lookup: for a fighter of the fight's start the pick's layout and facing turned with
+// the line between the sides; for a reinforcement (layout 0), the sides swapped, its facing turned round with its side.
+extern "C" void aidyn_spawn_point(uint8_t* rdram, recomp_context* ctx) {
+    if (!start_pick.made) start_pick_make(rdram, ctx);
+    if (!start_pick.varied) return;
+    if (ctx->r19 == 0) {
+        ctx->r21 = (ctx->r21 + start_pick.turn) & 7;
+        ctx->r4 = ctx->r18 != 0 ? start_pick.party : start_pick.enemy;
+    } else if (start_pick.flip) {
+        ctx->r21 = (ctx->r21 + 4) & 7;
+    }
+}
+
+// get_refpoint_by_name's entry (a2 the side, 1 "good"): the other side's points when the sides are swapped.
+extern "C" void aidyn_spawn_side(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    if (start_pick.varied && start_pick.flip) ctx->r6 = ctx->r6 != 0 ? 0 : 1;
 }
 
 // ---- Better shops ----

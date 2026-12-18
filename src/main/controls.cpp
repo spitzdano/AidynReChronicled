@@ -55,7 +55,7 @@ namespace {
         { { "lt", "LT  Sneak, end turn" }, { key(SDL_SCANCODE_C), mouse(SDL_BUTTON_X1) } },
         { { "rt", "RT  Next member" }, { key(SDL_SCANCODE_L), mouse(SDL_BUTTON_X2) } },
         { { "lb", "LB  Quicksave, page back" }, { key(SDL_SCANCODE_Q), none() } },
-        { { "rb", "RB  Page forward" }, { key(SDL_SCANCODE_E), none() } },
+        { { "rb", "RB  Quick Load, page forward" }, { key(SDL_SCANCODE_E), none() } },
         { { "menu", "Menu  Pause" }, { key(SDL_SCANCODE_RETURN), none() } },
         { { "camera_up", "Camera up" }, { key(SDL_SCANCODE_SEMICOLON), none() } },
         { { "camera_down", "Camera down" }, { key(SDL_SCANCODE_APOSTROPHE), none() } },

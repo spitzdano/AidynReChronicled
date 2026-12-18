@@ -5,7 +5,8 @@
 //
 // Pad:       A/B/X/Y -> A/B/Z/(unused)   right stick -> C buttons   triggers -> L/R, Z
 //            left stick, D-pad, Start as expected; right shoulder -> R, left shoulder -> L
-//            (in the field and in combat View shows / hides the controls card, and in the field LB quicksaves: get())
+//            (in the field and in combat View shows / hides the controls card, and in the field LB quicksaves and a
+//            tap of RB asks for a quick load: get())
 // Keyboard and mouse: src/main/controls.cpp (bindings in settings.json: WASD and the arrows move, Z X C Enter Q E I J K L,
 //            the mouse looks and its buttons are A, B...), read here through aidyn::controls::down
 #include <algorithm>
@@ -65,6 +66,7 @@ namespace {
     std::atomic_int last_device{ -1 };  // 0 the pad, 1 the keyboard or mouse, -1 neither yet (the keyboard if there is no pad)
     std::atomic_bool pad_b{ false };  // the pad's B (not the keyboard's or the mouse's)
     std::atomic_bool quicksave_pressed{ false };  // LB pressed in the field: aidyn::input::quicksave_asked
+    std::atomic_bool quickload_pressed{ false };  // RB tapped in the field: aidyn::input::quickload_asked
     std::atomic_int card_state{ -1 }; // the controls card: -1 as settings.json says, else shown (1) or hidden (0)
 
     bool card_visible() {
@@ -351,6 +353,24 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
         }
         b &= ~(CL | L);
     }
+    // In the field a tap of RB (N64 R: pressed and let go within 0.3 s, the left stick left alone) asks for a quick load
+    // (#85; src/game/patches.cpp "Quick and auto saves" asks first). RB still reaches the game: held with the stick it is
+    // the game's own camera, as before, and that never counts as a tap (a tap alone only held the camera for a moment).
+    {
+        static bool rb_was_down = false, rb_steered = false;
+        static long long rb_down_ms = 0;
+        const bool rb = (b & R) != 0;
+        const long long now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (rb && !rb_was_down) {
+            rb_down_ms = now_ms;
+            rb_steered = false;
+        }
+        if (rb && (std::fabs(sx) > 0.3f || std::fabs(sy) > 0.3f)) rb_steered = true;
+        if (!rb && rb_was_down && !rb_steered && now_ms - rb_down_ms < 300 && mode == 1 && dia == 0) {
+            quickload_pressed.store(true, std::memory_order_relaxed);
+        }
+        rb_was_down = rb;
+    }
     // The pause menu's own-drawn lists (src/game/patches.cpp, "Inventory page lists"): X (Details), Y (sort), the D-pad and the left stick's up
     // and down (the list), LB and RB (the tabs) are the port's: they never reach the game, each press (and a held up or down repeating) is
     // kept for aidyn::input::take_menu_keys.
@@ -410,7 +430,7 @@ bool aidyn::input::get(int controller_num, uint16_t* buttons, float* x, float* y
     // someone joining), until it offers answers (the player chooses: the skip ends) or it ends; Start again stops it.
     // The game side says which (set_dialogue, src/game/patches.cpp "Conversation hint"). There the game sees neither
     // Start (kept from it until let go, so one held past the conversation's end doesn't open the pause menu) nor View;
-    // LB doesn't quicksave there (above: talking to someone in the field is still the field to the game).
+    // LB doesn't quicksave nor RB quick-load there (above: talking to someone in the field is still the field to the game).
     static bool start_was_down = false, start_swallowed = false;
     const bool start_now = (b & START) != 0;
     if (dia != 0 && mode != 2) {
@@ -502,6 +522,10 @@ void aidyn::input::set_card_mode(int mode) {
 
 bool aidyn::input::quicksave_asked() {
     return quicksave_pressed.exchange(false, std::memory_order_relaxed);
+}
+
+bool aidyn::input::quickload_asked() {
+    return quickload_pressed.exchange(false, std::memory_order_relaxed);
 }
 
 bool aidyn::input::keyboard_last() {

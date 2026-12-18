@@ -382,12 +382,32 @@ func = "func_80030B68"
 before_vram = 0x80030B68
 text = "extern void aidyn_doll_dtor(uint8_t* rdram, gpr lists); aidyn_doll_dtor(rdram, ctx->r4);"
 
+# WidgetDollMenu's C-left and C-right (LT and RT in a menu; a0 = this): the game turns the party only while no barter widget is up.
+# src/game/patches.cpp "aidyn_shop_party_turn" turns it in a shop too (#85) and returns 0 as they do; anywhere else they run as before.
+[[patches.hook]]
+func = "func_8003E1C8"
+before_vram = 0x8003E1C8
+text = "extern int aidyn_shop_party_turn(uint8_t* rdram, recomp_context* ctx, uint32_t dir); if (aidyn_shop_party_turn(rdram, ctx, 0)) { ctx->r2 = 0; return; }"
+
+[[patches.hook]]
+func = "func_8003E1F4"
+before_vram = 0x8003E1F4
+text = "extern int aidyn_shop_party_turn(uint8_t* rdram, recomp_context* ctx, uint32_t dir); if (aidyn_shop_party_turn(rdram, ctx, 1)) { ctx->r2 = 0; return; }"
+
 # WidgetBarter's constructor (the treasure and shop screens), once s2 = this: src/game/patches.cpp "Treasure hints"
 # keeps the newest one, to tell which list A acts on.
 [[patches.hook]]
 func = "func_8003CB68"
 before_vram = 0x8003CB90
 text = "extern void aidyn_barter_made(gpr widget); aidyn_barter_made(ctx->r18);"
+
+# WidgetBarter::AFunc (a take on the Treasure screen, or a shop's Buy), just after the party's list put its highlight on
+# the item (func_80035E74; s3 = this, s2 = where the item's ID is): src/game/patches.cpp "aidyn_treasure_taken" moves
+# the port's list there too (#85).
+[[patches.hook]]
+func = "func_8003D7CC"
+before_vram = 0x8003DAC4
+text = "extern void aidyn_treasure_taken(uint8_t* rdram, gpr barter, gpr id_at); aidyn_treasure_taken(rdram, ctx->r19, ctx->r18);"
 
 # Characters farther away (src/game/patches.cpp, "Monsters, people and items farther away"): the field's draw and
 # move distances raised each frame at ProcessPlayers' entry; PlayerShadowAlpha replaced (a wider fade).
@@ -501,6 +521,13 @@ text = "extern void aidyn_combat_radar_begin(uint8_t* rdram, recomp_context* ctx
 func = "func_8008DF04"
 before_vram = 0x8008E3AC
 text = "extern void aidyn_combat_radar_end(uint8_t* rdram, recomp_context* ctx); aidyn_combat_radar_end(rdram, ctx);"
+
+# Spell effects on the combat portraits (#85; src/game/patches.cpp, "Spell effects on the combat portraits"): the spells'
+# icons the port loads for the fight are freed with the combat HUD (combatgui_free's entry), before its heap goes.
+[[patches.hook]]
+func = "combatgui_free"
+before_vram = 0x80085E50
+text = "extern void aidyn_spell_icons_free(uint8_t* rdram, recomp_context* ctx); aidyn_spell_icons_free(rdram, ctx);"
 
 # The bars go inside the portrait frames while the redrawn frames show (src/game/patches.cpp, "HP and stamina inside
 # the portrait frames"): CombatDrawHealthbar returns at once, g unchanged.
@@ -1084,12 +1111,51 @@ func = "load_camp_ambush"
 before_vram = 0x800096DC
 text = "extern void aidyn_camp_ambush(void); aidyn_camp_ambush();"
 
+# Battle starts (src/game/patches.cpp, #85): a fight's line-up picked from more of its battlefield's layouts.
+# Combat_InitEncounter's entry forgets the last fight's pick; Combat_GetSpawnPoint (func_8005C294) just before it looks
+# its point up (a0 the layout, a2 the side, s5 the facing) makes the pick at the fight's first call and gives each
+# fighter theirs; get_refpoint_by_name's (func_8005C210) entry turns to the other side's points when the pick swapped
+# the sides; encounterDat_func's entry marks a fight a conversation's Battle command set up (kept as the game has it;
+# battle_setup_func's and load_camp_ambush's entries, above, unmark it).
+[[patches.hook]]
+func = "Combat_InitEncounter"
+before_vram = 0x8005D15C
+text = "extern void aidyn_battle_start_reset(void); aidyn_battle_start_reset();"
+
+[[patches.hook]]
+func = "func_8005C294"
+before_vram = 0x8005C3B4
+text = "extern void aidyn_spawn_point(uint8_t* rdram, recomp_context* ctx); aidyn_spawn_point(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8005C210"
+before_vram = 0x8005C210
+text = "extern void aidyn_spawn_side(uint8_t* rdram, recomp_context* ctx); aidyn_spawn_side(rdram, ctx);"
+
+[[patches.hook]]
+func = "encounterDat_func"
+before_vram = 0x80050804
+text = "extern void aidyn_scripted_fight(void); aidyn_scripted_fight();"
+
 # The field's party portrait row (src/game/patches.cpp "Party portraits (field)"): Portraits::DrawParty's entry draws it
 # in the turn order bar's pieces while the redrawn art shows (the game's own frames and portraits then not drawn).
 [[patches.hook]]
 func = "func_8002583C"
 before_vram = 0x8002583C
 text = "extern int aidyn_party_row(uint8_t* rdram, recomp_context* ctx); if (aidyn_party_row(rdram, ctx)) return;"
+
+# Life bars and spells on the field portraits (#85; src/game/patches.cpp, "Life bars and spells on the field portraits"):
+# on the game's own row (when the redrawn one above isn't drawn) they go on at DrawParty's return, its g in v0; the
+# spells' symbols the field loads are freed with the walk's HUD (Portraits::FreeBorder's entry, in clear_HUD_elements).
+[[patches.hook]]
+func = "func_8002583C"
+before_vram = 0x80025C5C
+text = "extern void aidyn_party_row_end(uint8_t* rdram, recomp_context* ctx); aidyn_party_row_end(rdram, ctx);"
+
+[[patches.hook]]
+func = "Portraits__FreeBorder"
+before_vram = 0x80025C64
+text = "extern void aidyn_field_spell_icons_free(uint8_t* rdram, recomp_context* ctx); aidyn_field_spell_icons_free(rdram, ctx);"
 
 # Asset files (src/game/patches.cpp, "Asset files"; AIDYN_ASSET_DIR): getBorgItem once it has read an asset's listing
 # (s3 the index, the listing at sp+0x18) takes a file's size for one there is a file for, and decompressBorg's entry

@@ -376,6 +376,7 @@ ReChronicled page, changes any key or mouse button.</p>
 <tr><td><kbd class="pad">LT</kbd> + left stick</td><td><kbd>C</kbd> + W A S D</td><td>Sneak</td></tr>
 <tr><td><kbd class="pad">RB</kbd> + left stick</td><td><kbd>E</kbd> + W A S D</td><td>The game's own camera control</td></tr>
 <tr><td><kbd class="pad">LB</kbd></td><td><kbd>Q</kbd></td><td>Quicksave (see <a href="#quicksaves">Quicksaves and Autosaves</a>)</td></tr>
+<tr><td><kbd class="pad">RB</kbd> twice</td><td><kbd>E</kbd> twice</td><td>Quick Load: the newest quicksave or autosave (see <a href="#quicksaves">Quicksaves and Autosaves</a>)</td></tr>
 <tr><td><kbd class="pad">View</kbd></td><td><kbd>J</kbd></td><td>Show or hide the controls card (top left: what the buttons do)</td></tr>
 </tbody></table>
 
@@ -498,7 +499,10 @@ load from the main menu or the pause menu, during a fight too.</p>
 the screen. During a fight, a conversation or a scene there is nothing to save, and it says so. The game also saves by
 itself when you arrive in another area (through a door, into a town) and after every ten minutes of walking about
 ("Autosaved"), keeping the last two of these. <strong>Quick Load</strong> on the pause menu (during a fight too) loads
-the newest quicksave or autosave, and <strong>Continue</strong> on the main menu your newest save of any kind.</p>
+the newest quicksave or autosave, and <strong>Continue</strong> on the main menu your newest save of any kind.
+While walking about, a tap of <kbd class="pad">RB</kbd> (<kbd>E</kbd>) does what Quick Load does: the first tap asks
+("Quick Load? Press again"), as anything not saved is lost, and a second within three seconds loads. Holding
+<kbd class="pad">RB</kbd> with the left stick still moves the game's own camera.</p>
 <div class="port">
   <p>These saves are files of their own beside the Controller Pak, named after it
   (<code>aidyn-patch-quicksave.sav</code>, <code>-autosave-1.sav</code>, <code>-autosave-2.sav</code>), so they never
@@ -518,7 +522,13 @@ attack you switch to <a href="#combat">Combat Mode</a>.</p>
 <div class="port"><p>In widescreen the sun dial moves to the left edge and the compass to the right edge, leaving the
 middle of the picture clear. The party portraits stay in the middle. The controls card at the top left lists what the
 buttons do; <kbd class="pad">View</kbd> hides it or shows it again. The party walks faster than on the N64 (1.5 times
-by default: Walk speed on the ReChronicled page).</p></div>
+by default: Walk speed on the ReChronicled page).</p>
+<p>Under each party portrait, on the frame, a bar shows that character's hit points in the same colours as in combat,
+with a thin blue stamina bar under it; a blue <strong>zZ</strong> on the portrait means they are out of stamina and
+need rest. Above the portrait, on the frame, a round plate for each spell on them, as beside the combat portraits (a
+green rim for one that helps, a red rim for one that harms; up to three, then <strong>+1</strong>, <strong>+2</strong>
+for the rest), without a count of rounds. <strong>Life bars</strong> and <strong>Spell effects</strong> on the
+ReChronicled page turn these off.</p></div>
 
 <h3>Dialogue</h3>
 <p>Walk up to a friendly character and press <kbd class="pad a">A</kbd> to talk. The two of you take turns until the
@@ -531,6 +541,9 @@ list, so choose with care.</p>
 <kbd class="pad y">Y</kbd> to see whether the price is fair. On the trading page, move the stick left and right to
 switch between Buy and Sell, and up and down to choose an item. Your gold is shown at the top. Under Buy you see what
 an item costs; under Sell, what you would be paid for it.</p>
+<p class="note">In this edition <kbd class="pad">LT</kbd> and <kbd class="pad">RT</kbd> (<kbd>C</kbd> and <kbd>L</kbd>) choose
+which party member is shown while you trade, as on the inventory page: the card at the left compares the highlighted item
+with what they wear. What you buy still goes into the party's pack, and the prices stay the same whoever is shown.</p>
 <p class="note">Not every merchant trains. See <a href="#after-combat">After Combat</a> for how characters improve.</p>
 </section>
 
@@ -556,6 +569,14 @@ Spellcasters can cast with <kbd class="pad x">X</kbd> instead. A character who c
   character is hurt; when it is gone the character falls. A thin blue bar under it shows stamina, which spells and
   skills use up. Enemies have both bars too. A blue <strong>zZ</strong> on a portrait means that fighter is out of
   stamina: they take more damage, hit more weakly and can't cast until they rest.</dd>
+  <dt>Spells in effect</dt><dd>Beside each portrait, on the side toward the middle of the screen, a round plate for each
+  spell on that fighter, with the spell's symbol in its school's colour: a green rim for one that helps (Air Shield,
+  Haste), a red rim for one that harms (Weakness, Web of Starlight). The number on its tab is the rounds it has left, this one
+  counted (<strong>1</strong>: this is its last round); a plate with no number lasts. Up to six show, in two columns of three; with seven or more the sixth place says how many more (<strong>+2</strong>).
+  When it is a fighter's turn, the message box lists up to four of their spells under "begins action" (with more, the
+  last line says how many more), each with its name and the rounds left (Web of Starlight's "at most": a strong fighter can break free sooner). Enemies past the fourth,
+  shown as small markers, get only the list on their turn. The same plates show above the party's portraits while
+  you walk about. <strong>Spell effects</strong> on the ReChronicled page turns these off.</dd>
   <dt>Turn order</dt><dd>Across the top: who acts in this round, in order, then the next round.</dd>
   <dt>Messages</dt><dd>The bottom of the screen says whose turn it is and whether an attack hit or missed. The combat log
   at the bottom left keeps the last few.</dd>
@@ -567,7 +588,15 @@ Spellcasters can cast with <kbd class="pad x">X</kbd> instead. A character who c
 </dl>
 <div class="port"><p>Fights can run faster: <strong>Combat speed</strong> on the ReChronicled page speeds up your party's
 moves and attacks (1.5x, 2x or 3x; never while you choose), and <strong>Enemy turns</strong> the enemies' (2x by
-default, up to 4x).</p></div>
+default, up to 4x).</p>
+<p>Where everyone stands when a fight begins changes from fight to fight: the enemies may come from the other side of
+the field, or start nearer or further (walking into a group, mostly further), though never closer or further apart
+than the original game itself would put them, and a party caught by surprise still starts with its back to them. A
+group you talk to before it attacks varies like any other; fights the story starts from a conversation, fights
+against Kitarak, the Lizard Man Boss, the Marquis, Pochanargat, the Shadow, Ehud, Prince Sheridan, Lugash or one of
+the seven Drakeguardians (Ksathra, Shatrevar, Mehrdad, Golnar, Nasim, Behrooz, Assim), and the goblin ambush at the
+start keep their own line-up. <strong>Varied battle starts</strong> on the
+ReChronicled page turns this off.</p></div>
 
 <h3 id="after-combat">After Combat</h3>
 <h4>Level Up</h4>
@@ -627,8 +656,9 @@ turns it back.</p>
   High).</dd>
   <dt>ReChronicled</dt><dd>This edition's own features, changed while you play: the sound (Enhanced: louder and a
   little clearer; or Original, as the game made it), the music's instruments (Restored or Original), the turn order,
-  the walk speed, the combat speed and enemy turns, the controls card, the other button prompts, the combat log, the
-  smooth walk cycles and the right-stick camera; and <strong>Report a problem</strong> (see
+  the walk speed, the combat speed and enemy turns, varied battle starts, the controls card, the other button prompts, the combat log,
+  the damaged portraits, the life bars on the party's portraits while walking, the spells in effect beside the
+  portraits, the smooth walk cycles and the right-stick camera; and <strong>Report a problem</strong> (see
   <a href="#reporting">Reporting a Problem</a>). On both pages <kbd class="pad">A</kbd> or left / right changes the
   highlighted one, <kbd class="pad b">B</kbd> goes back. Turning the textures back on takes a few seconds.</dd>
   <dt>Credits</dt><dd>The people who made the game.</dd>
@@ -737,15 +767,23 @@ character can learn.</p>
   <dd>Healing and curing potions save lives deep in the forest. Remember them in combat. Each kind of potion has its
   own colour (Healing red, Antidote green, Fire Flask orange...).</dd>
   <dt><img class="icon" data-art="IconItemScroll" alt=""> Scrolls</dt>
-  <dd>Spells written down. Equip a scroll and its spell can be cast in battle with <kbd class="pad x">X</kbd>; use it from
-  the inventory page to learn the spell for good. Scrolls and wands take the colour of their spell's school: Elemental
-  amber, Naming green, Necromancy violet, Star blue, Chaos red.</dd>
+  <dd>Spells written down. Equip a scroll and its spell can be cast in battle with <kbd class="pad x">X</kbd>, once, for no
+  stamina or ingredient: the scroll is then used up. Use it from the inventory page to learn the spell for good; that takes
+  the Wizard rank the scroll asks and a wizard of the spell's school (a Chaos wizard learns any; a spell of no school,
+  such as Mirror or the Dispels, any wizard can learn). With Details on, a scroll's card shows the spell: its school,
+  the Wizard rank needed, what it costs once learned (stamina, less the caster's rank in the spell but at least 1, and
+  an ingredient) and what it does. Scrolls and wands take the colour of their spell's
+  school: Elemental amber, Naming green, Necromancy violet, Star blue, Chaos red.</dd>
 </dl>
 <h3>Treasure Chests</h3>
 <p>Beaten enemies drop items, and chests are hidden all over the realm, usually off the beaten path. They hold anything
 from gold to armour and weapons. Press <kbd class="pad a">A</kbd> to open one. If it is trapped you are asked whether to
 disarm the trap; fail, and the whole party is hurt when the chest opens. A locked chest needs a party member to pick the
 lock. Without enough Thief skill, a chest stays shut.</p>
+<p>Herbs, spices and gemstones gathered in the field come up on the same Treasure screen as a chest's contents. Press
+<kbd class="pad a">A</kbd> to take them. The party's inventory at the right turns to the item you took and shows how
+many you now carry. With Tabbed lists and Button prompts on (the ReChronicled page, both on by default), the inventory
+page also opens on that item the next time you look.</p>
 <p class="note">Send the party member with the best Thief skill to open chests.</p>
 </section>
 
@@ -847,7 +885,8 @@ data only, not the game's code, so the PC version runs it as it is.</p>
   clearer, and the music's instruments restored: their lost treble rebuilt and the 8-bit hiss gone. The same music,
   each switchable back to the original on the ReChronicled page.</dd>
   <dt>Clearer combat</dt><dd>The turn order across the top, a combat log, portraits framed with their hit points and
-  stamina, what a spell, skill or potion does shown while you choose it, and faster turns if you like (see
+  stamina, the spells on each fighter and the rounds they have left (hit points, stamina and spells on the party's
+  portraits while walking too), what a spell, skill or potion does shown while you choose it, and faster turns if you like (see
   <a href="#combat">Combat</a>).</dd>
   <dt>Further draw distance</dt><dd>Outdoors, more of the land around you is loaded and drawn, and trees and other
   objects show from further away.</dd>
@@ -856,7 +895,8 @@ data only, not the game's code, so the PC version runs it as it is.</p>
   <dt>Fast-forward</dt><dd>Click the left stick (or press <kbd>Tab</kbd>) and everything runs three times faster: long
   walks, fights, scenes. Two chevrons at the top right show it is on. Enemy turns in combat run twice as fast on
   their own (Enemy turns on the ReChronicled page).</dd>
-  <dt>Quicksaves and autosaves</dt><dd><kbd class="pad">LB</kbd> quicksaves while you walk about, the game saves by
+  <dt>Quicksaves and autosaves</dt><dd><kbd class="pad">LB</kbd> quicksaves while you walk about and
+  <kbd class="pad">RB</kbd> twice loads the newest one, the game saves by
   itself on arriving somewhere new and every ten minutes, and Continue on the main menu picks up where you left off
   (see <a href="#quicksaves">Quicksaves and Autosaves</a>). Load Game and Quick Load work during a fight too, and
   Quit to Title ends a game without closing the program.</dd>
@@ -921,6 +961,7 @@ lists</td></tr>
 <tr><td><code>fast_forward_speed</code></td><td>3</td><td>How much faster fast-forward runs, 2 to 6</td></tr>
 <tr><td><code>combat_party_speed</code> *</td><td>1</td><td>Your party's moves and attacks in combat run this much faster (not while you choose): 1 (off) to 3</td></tr>
 <tr><td><code>combat_enemy_speed</code> *</td><td>2</td><td>Enemy turns run this much faster: 1 (off) to 4 on the page, up to 6 here</td></tr>
+<tr><td><code>varied_battle_starts</code> *</td><td><code>true</code></td><td>Where everyone stands when a fight begins varies (always as fair as the original's); <code>false</code>: the original's own</td></tr>
 <tr><td><code>save_backups</code></td><td>20</td><td>Copies of your saves to keep; 0 for none</td></tr>
 <tr><td><code>smooth_animation_loops</code> *</td><td><code>true</code></td><td>No pause in the walk and run cycles</td></tr>
 <tr><td><code>overscan_borders</code></td><td><code>false</code></td><td>The black frame the N64 drew for old TVs</td></tr>

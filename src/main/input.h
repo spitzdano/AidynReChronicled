@@ -17,6 +17,7 @@ namespace aidyn::input {
     void set_menu_mode(bool on);            // the pause menu, a trainer or a shop: LT is C-left there, View nothing
     void set_card_mode(int mode);           // 1 field, 2 combat, 0 elsewhere: there View shows / hides the controls card
     bool quicksave_asked();                 // LB pressed in the field since last asked (src/game/patches.cpp)
+    bool quickload_asked();                 // RB tapped in the field since last asked (#85; src/game/patches.cpp)
     void set_dialogue(int state);           // a conversation: 0 none, 1 a line to move on from, 2 answers offered
     bool dialogue_skipping();               // View skipping the conversation (A pressed for the player, line by line)
     void set_menu_keys(uint32_t mask);      // the pause menu's own lists are up: those of C-down 4, C-up 8, D-up 0x800, D-down 0x400, L 0x20, R 0x10 are the port's (a mask with D-up / down takes the left stick's too); 0 = none; refresh every frame

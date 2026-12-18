@@ -27,6 +27,9 @@ namespace aidyn::settings {
                                           // (the ReChronicled page's Enemy turns)
         float combat_party_speed = 1.0f;  // the party's turns in combat while they move and act (not while choosing):
                                           // 1 = as the game, up to 6 (the ReChronicled page's Combat speed)
+        bool varied_battle_starts = true; // a fight's line-up picked from more of its battlefield's layouts, as fair as
+                                          // the game's own (#85); false: the game's own (the ReChronicled page's
+                                          // Varied battle starts; src/game/patches.cpp "Battle starts")
         int save_backups = 20;       // copies of the Controller Pak kept in <data>/backups (before saving, and at start); 0 = none
     };
 
@@ -83,6 +86,8 @@ namespace aidyn::settings {
         bool combat_log = true;      // combat: the log of the fight's messages at the bottom left
         bool combat_descriptions = true;  // combat: what the highlighted spell or item does, beside its menu
         bool damaged_portraits = true;    // a party member's portrait shows how hurt they are (five states, from the hit points); false: always the fresh one
+        bool field_bars = true;           // the field's party portraits (#85): life and stamina bars on the frame under each one, and the zZ at no stamina; false: none
+        bool spell_effects = true;        // the spells on each fighter (#85): icons beside the combat columns and listed on the turn's message box, and above the field's party portraits; false: none
         bool fps_counter = false;    // the frames shown a second, at the top left (the Display page)
         bool textures = true;        // every custom texture: the packs below, HD save pictures, redrawn page words, the HD letters' spacing (false: as the N64)
         bool vsync = true;           // wait for the display's refresh (no tearing); false: show each frame as soon as it's drawn (G-Sync / FreeSync)
