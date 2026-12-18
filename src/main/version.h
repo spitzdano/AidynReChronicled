@@ -12,6 +12,7 @@ namespace aidyn {
     // start while a version's ROM was still missing; the title screen's version list says so under a missing version.
     const std::vector<std::string>& rejected_roms();
     float window_aspect();                               // the window's width / height (0 before it exists)
+    bool menu_shown_4_3();  // a full-screen menu is shown in 4:3 now (menus_4_3; src/main/rt64_context.cpp)
     // Windowed or borderless, covering the screen (the Display page's Window row, F11 / Alt+Enter), remembered in
     // settings.json unless `save` is false.
     void set_borderless(bool on, bool save = true);

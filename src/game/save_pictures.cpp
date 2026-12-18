@@ -66,6 +66,11 @@ std::deque<uint64_t> g_recent;          // g_pictures' keys, oldest first
 std::set<uint64_t> g_missing;           // keys looked for on disk without a file
 std::deque<Shown> g_shown;
 
+// The framebuffer the frame being built goes to (FrameBuffers[bufferChoice], physical address).
+uint32_t current_framebuffer(uint8_t* rdram) {
+    return (uint32_t)MEM_W(0x18 + 4 * MEM_BU(0x19A, kGfxManager), kGfxManager) & 0x1FFFFFFF;
+}
+
 bool log_on() {
     static const bool on = std::getenv("AIDYN_PICTURE_LOG") != nullptr;
     return on;
@@ -213,7 +218,7 @@ extern "C" void aidyn_save_picture_taken(uint8_t* rdram, recomp_context* ctx) {
     const gpr sp = ctx->r29;
     const float left = (float)(MEM_W(0x10, sp) & 0xFFFF), top = (float)(MEM_W(0x14, sp) & 0xFFFF);
     const float right = (float)(MEM_W(0x18, sp) & 0xFFFF), bottom = (float)(MEM_W(0x1C, sp) & 0xFFFF);
-    const uint32_t fb = (uint32_t)MEM_W(0x18 + 4 * MEM_BU(0x19A, kGfxManager), kGfxManager) & 0x1FFFFFFF;
+    const uint32_t fb = current_framebuffer(rdram);
     {
         std::lock_guard lock(g_mutex);
         g_rdram = rdram;
@@ -374,4 +379,53 @@ bool aidyn_save_picture_jpeg(uint8_t* rdram, std::vector<uint8_t>& jpeg) {
         auto* v = static_cast<std::vector<uint8_t>*>(out);
         v->insert(v->end(), static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + size);
     }, &jpeg, (int)picture->width, (int)picture->height, 4, picture->rgba.data(), 90) != 0;
+}
+
+// Test runs (tools/dev/pad.sh frame NAME, and pad.sh shot when the desktop can't capture: with the screens asleep the
+// compositor draws no frames and a screenshot waits for ever): "NAME" written to frame.req beside the pad file
+// (AIDYN_PAD_FILE) asks for a copy of the picture, made by RT64 as a save picture's is but whole, out to the picture's
+// widescreen edges (extra units of a 240-line frame each side of the middle 320), and written as NAME.png beside it.
+// Like a save picture it is the framebuffer this frame is about to be drawn into, so the frame before last (about two
+// game frames old). Only in a test run: without a pad file nothing is looked for (frame_grab, src/game/patches.cpp,
+// calls this at the end of every game frame; the request is looked for every 10th).
+void aidyn_frame_grab(uint8_t* rdram, float extra) {
+    static const std::filesystem::path dir = [] {
+        const char* pad = std::getenv("AIDYN_PAD_FILE");
+        return pad != nullptr && *pad != '\0' ? std::filesystem::path(pad).parent_path() : std::filesystem::path();
+    }();
+    static unsigned frames = 0;
+    if (dir.empty() || ++frames % 10 != 0) return;
+    const std::filesystem::path req = dir / "frame.req";
+    std::error_code ec;
+    if (!std::filesystem::exists(req, ec)) return;
+    std::string name;
+    if (FILE* f = fopen(req.string().c_str(), "r")) {
+        char buf[200] = {};
+        if (fscanf(f, "%199s", buf) == 1) name = buf;
+        fclose(f);
+    }
+    std::filesystem::remove(req, ec);
+    if (name.empty() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) return;
+    const float h = (float)MEM_HU(0x192, kGfxManager), v = (float)MEM_HU(0x196, kGfxManager);  // Hres[1], Vres[1]
+    const uint32_t fb = current_framebuffer(rdram);
+    const std::filesystem::path out = dir / (name + ".png");
+    const float e = extra * v / 240.0f;  // (RT64 measures the area in the frame's own lines)
+    aidyn::capture_framebuffer(fb, -e, 0.0f, h + e, v,
+                               [out](std::vector<uint8_t>&& rgba, uint32_t width, uint32_t height) {
+        if (rgba.empty()) {
+            fprintf(stderr, "Frame grab: nothing to copy\n");
+            return;
+        }
+        std::thread([rgba = std::move(rgba), width, height, out]() {
+            const std::filesystem::path tmp = out.string() + ".tmp";
+            if (!stbi_write_png(tmp.string().c_str(), (int)width, (int)height, 4, rgba.data(), (int)width * 4)) {
+                fprintf(stderr, "Frame grab: could not write %s\n", tmp.string().c_str());
+                return;
+            }
+            std::error_code ec;
+            std::filesystem::rename(tmp, out, ec);
+            fprintf(stdout, "Frame grab: %s, %ux%u\n", out.string().c_str(), width, height);
+            fflush(stdout);
+        }).detach();
+    });
 }

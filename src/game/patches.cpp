@@ -45,6 +45,7 @@ gpr draw_spell_info(uint8_t* rdram, recomp_context* ctx, gpr g);  // "Spell desc
 bool aidyn_restored_samples_available();  // "Restored instrument samples", below
 gpr draw_fps_counter(uint8_t* rdram, recomp_context* ctx, gpr g);  // "FPS counter", below
 gpr draw_save_notice(uint8_t* rdram, recomp_context* ctx, gpr g);  // "Quick and auto saves", below
+void frame_grab(uint8_t* rdram);  // tools/dev/pad.sh frame: after picture_extra, below
 gpr treasure_sparkle(uint8_t* rdram, recomp_context* ctx, gpr g);   // "Treasure sparkle", below
 void all_props_frame_end();  // "Every prop considered", below
 void heap_trace_frame(uint8_t* rdram);  // "Heap trace", below
@@ -148,6 +149,7 @@ extern "C" void Graphics__EndList(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     MEM_B(kUnk19C, (gpr)gGfxManager) = 0;
+    frame_grab(rdram);
     // osWritebackDCacheAll: nothing to write back on the runtime.
     ctx->r2 = g;
 }
@@ -214,6 +216,7 @@ void normalize_big_draw(uint8_t* rdram, recomp_context* ctx);  // below, "Big pi
 void note_page_arrow(uint8_t* rdram, recomp_context* ctx);  // "Button prompts", below
 
 void aidyn_save_picture_drawn(uint8_t* rdram, gpr img);  // src/game/save_pictures.cpp
+void aidyn_frame_grab(uint8_t* rdram, float extra);      // src/game/save_pictures.cpp: tools/dev/pad.sh frame
 void aidyn_page_words_drawn(uint8_t* rdram, gpr img);    // src/game/page_words.cpp
 
 void aidyn_hud_frames_image(uint8_t* rdram, recomp_context* ctx);  // "Portrait frames", near the end
@@ -2267,6 +2270,15 @@ namespace {
         c[2].values.word1 = ((h * 4) & 0xFFF) << 12 | ((v * 4) & 0xFFF);
         return put_cmds(rdram, g, c, 3);
     }
+}
+
+// A test run's frame grab (tools/dev/pad.sh frame NAME; src/game/save_pictures.cpp): the whole picture, out to its
+// widescreen edges, or the middle 320 while a menu is shown in 4:3 or the picture is 4:3.
+void frame_grab(uint8_t* rdram) {
+    static const bool test_run = std::getenv("AIDYN_PAD_FILE") != nullptr;  // (players: nothing at all)
+    if (!test_run) return;
+    const bool narrow = aidyn::settings::graphics().aspect == aidyn::settings::Aspect::Original || aidyn::menu_shown_4_3();
+    aidyn_frame_grab(rdram, narrow ? 0.0f : picture_extra());
 }
 
 // CombatTextboxWidget_Tick: before its Render the message box's portrait (its frame, +0x9C, and the picture, +0x98)

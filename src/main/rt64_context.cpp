@@ -22,6 +22,7 @@
 #include "ultramodern/config.hpp"
 
 #include "rt64_context.h"
+#include "version.h"
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
@@ -122,7 +123,11 @@ RT64::EnhancementConfiguration::Presentation::Mode to_rt64(ultramodern::renderer
 }
 
 // True while a full-screen menu is up and settings.json's menus_4_3 asks for 4:3 there (see send_dl).
-static bool menu_4_3 = false;
+static std::atomic_bool menu_4_3{ false };  // (also read by the game thread: aidyn::menu_shown_4_3)
+
+bool aidyn::menu_shown_4_3() {
+    return menu_4_3.load(std::memory_order_relaxed);
+}
 
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {
     // Resolution and aspect ratio come from settings.json (src/main/settings.h), not the runtime's presets.
@@ -155,7 +160,7 @@ void set_application_user_config(RT64::Application* application, const ultramode
             break;
     }
 
-    switch (menu_4_3 ? aidyn::settings::Aspect::Original : player.aspect) {
+    switch (menu_4_3.load(std::memory_order_relaxed) ? aidyn::settings::Aspect::Original : player.aspect) {
         case aidyn::settings::Aspect::Ratio:
             application->userConfig.aspectRatio = RT64::UserConfiguration::AspectRatio::Manual;
             application->userConfig.aspectTarget = player.aspect_ratio;
@@ -517,9 +522,9 @@ void aidyn::RT64Context::update_menu_aspect() {
         return;
     }
     frames_without_menu_ = menu ? 0 : frames_without_menu_ + 1;
-    const bool want = menu || (menu_4_3 && frames_without_menu_ < 10);
-    if (want != menu_4_3) {
-        menu_4_3 = want;
+    const bool want = menu || (menu_4_3.load(std::memory_order_relaxed) && frames_without_menu_ < 10);
+    if (want != menu_4_3.load(std::memory_order_relaxed)) {
+        menu_4_3.store(want, std::memory_order_relaxed);
         set_application_user_config(app.get(), ultramodern::renderer::get_graphics_config());
         app->updateUserConfig(true);
     }

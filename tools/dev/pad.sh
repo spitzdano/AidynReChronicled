@@ -8,7 +8,10 @@
 #   pad.sh tap BTN...       A B Z START DU DD DL DR L R CU CD CL CR R3 L3 F2 (the key: redrawn art off / on) (TAPGAP=seconds between taps, default 0.5)
 #   pad.sh hold SECS BTN [X Y [RX RY]]   hold a button (NONE for sticks only), left stick X Y -80..80,
 #                                        right stick RX RY -1..1
-#   pad.sh shot NAME        screenshot of the game window -> <dev folder>/NAME.png
+#   pad.sh shot NAME        screenshot of the game window -> <dev folder>/NAME.png (the desktop's capture; if it doesn't
+#                           answer in 5 s, as with the screens asleep, the game's own frame grab below)
+#   pad.sh frame NAME       the game's own copy of the frame it shows -> <dev folder>/NAME.png (src/game/save_pictures.cpp:
+#                           works with the screens asleep; the picture as rendered, without the window's frame)
 #   pad.sh alive            ALIVE / DEAD
 #   pad.sh dell             move the game window to the Dell's workspace (start does this)
 #   pad.sh close            close the test game (only the one this script started, never spitzdano's)
@@ -91,7 +94,15 @@ case $1 in
   hold)  echo "$(bit "$3") ${4:-0} ${5:-0} ${6:-0} ${7:-0}" >"$F"; sleep "$2"; echo "0 0 0" >"$F" ;;
   shot)  # the window itself (grim -T, its foreign-toplevel id), so another window on top doesn't end up in the picture
          pid=$(test_pid) || { echo "pad.sh: no test game running" >&2; exit 1; }
-         grim -T "$(test_window "$pid" id)" "$D/$2.png" ;;
+         timeout 5 grim -T "$(test_window "$pid" id)" "$D/$2.png" && exit 0
+         echo "pad.sh: the desktop's capture didn't answer (screens asleep?): the game's frame grab" >&2
+         exec "$0" frame "$2" ;;
+  frame) # the game copies its next frame itself (frame.req beside the pad file; written as <name>.png when RT64 has it)
+         test_pid >/dev/null || { echo "pad.sh: no test game running" >&2; exit 1; }
+         [[ $2 =~ ^[A-Za-z0-9._-]+$ ]] || { echo "pad.sh: frame NAME: letters, digits, . _ - only" >&2; exit 2; }
+         rm -f "$D/$2.png"; echo "$2" >"$D/frame.req.tmp" && mv -f "$D/frame.req.tmp" "$D/frame.req"  # (whole, never half-written)
+         for _ in $(seq 1 50); do [[ -f $D/$2.png ]] && exit 0; sleep 0.1; done
+         rm -f "$D/frame.req"; echo "pad.sh: no frame came (is the game paused on a load?)" >&2; exit 1 ;;
   alive) test_pid >/dev/null && echo ALIVE || echo DEAD ;;
   where) echo "$D"; echo "$LOG" ;;
   *)     sed -n '2,/^P=/p' "$0" | sed '$d'; exit 2 ;;
