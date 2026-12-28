@@ -1,0 +1,54 @@
+# rt64-preload-race.patch: textures that packs preload are never freed while on screen (issue #87: crashes and scrambled
+# textures with the HD packs on graphics chips with little memory of their own). The wait for the preload could end before
+# the streaming threads had woken up; a texture needed before its turn was then loaded directly, counted as unused, and
+# freed once the pool was over its limit (2/3 of the video memory, at least 512 MiB) while still drawn.
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -1020,7 +1020,14 @@
+                 {
+                     // Add the textures to the replacement pool as a loaded texture.
+                     std::unique_lock lock(textureMapMutex);
+-                    for (const StreamResult &result : streamResultQueueCopy) {
++                    for (StreamResult &result : streamResultQueueCopy) {
++                        // Already loaded directly by this thread because it was needed first: that copy may be in use, so this one is dropped.
++                        if (textureMap.replacementMap.getFromRelativePath(result.fileSystemIndex, result.relativePath) != nullptr) {
++                            delete result.texture;
++                            result.texture = nullptr;
++                            continue;
++                        }
++
+                         textureMap.replacementMap.addLoadedTexture(result.texture, result.fileSystemIndex, result.relativePath, !result.fromPreload);
+ 
+                         // Increment texture pool memory used permanently if the texture was preloaded.
+@@ -1033,7 +1040,9 @@
+ 
+                 // Add all the pending transition barriers and replacement checks.
+                 for (const StreamResult &result : streamResultQueueCopy) {
+-                    afterDecodeBarriers.emplace_back(result.texture->texture.get(), RenderTextureLayout::SHADER_READ);
++                    if (result.texture != nullptr) {
++                        afterDecodeBarriers.emplace_back(result.texture->texture.get(), RenderTextureLayout::SHADER_READ);
++                    }
+ 
+                     auto &streamResolvedPaths = textureMap.replacementMap.fileSystemStreamResolvedPaths[result.fileSystemIndex];
+                     auto it = streamResolvedPaths.find(result.relativePath);
+@@ -1198,7 +1207,9 @@
+ 
+                     if (replacementTexture != nullptr) {
+                         // We don't use reference counting on preloaded textures or low mip cache versions, as they're permanently allocated in memory.
+-                        bool referenceCounted = (resolvedPath.resolvedOperation != ReplacementOperation::Preload) && (replacementTexture != lowMipCacheTexture);
++                        // Whether the map counts it is what matters, not the operation: a texture to preload that was loaded directly is counted.
++                        const auto &countedTextures = textureMap.replacementMap.loadedTextureReverseMap;
++                        bool referenceCounted = (countedTextures.find(replacementTexture) != countedTextures.end());
+                         replacementMapAdditions.emplace_back(ReplacementMapAddition{ resolvedPath.textureHash, replacementTexture, resolvedPath.resolvedShift, referenceCounted });
+                     }
+                 }
+@@ -1775,7 +1786,8 @@
+         bool keepWaiting = false;
+         do {
+             streamDescStackMutex.lock();
+-            keepWaiting = (streamDescStackActiveCount > 0);
++            // Threads that were just notified don't count as active until they wake up, so what's still queued counts too.
++            keepWaiting = (streamDescStackActiveCount > 0) || !streamDescStack.empty();
+             streamDescStackMutex.unlock();
+ 
+             if (keepWaiting) {
