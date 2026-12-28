@@ -246,8 +246,8 @@ trap 'rm -f "$notes"; rm -rf "$base_dir"' EXIT
     echo "you have them, under any names: the game finds them by their contents (without one, the first start asks for it)."
     echo "The README in the download has the rest: controls, Aidyn Patch, settings, adding it to Steam."
     echo
-    echo "Contains no game data. Includes the newly painted art (portraits, item and slot icons, button prompts, HUD"
-    echo "pieces, world textures); the HD menu and world texture packs (upscales of the game's own pictures) aren't part of it."
+    echo "Contains no ROM: you bring your own. Includes the newly painted art (portraits, item and slot icons, button prompts,"
+    echo "HUD pieces, world textures)$( (( hd )) && echo " and the HD menu and world texture packs (upscales of the game's own pictures)")."
     echo
     if [[ -f tools/release/notes/$version.md ]]; then
         cat "tools/release/notes/$version.md"
